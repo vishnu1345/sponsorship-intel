@@ -15,9 +15,12 @@ RUN groupadd --system app && useradd --system --gid app --home-dir /app app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
+COPY alembic.ini docker-entrypoint.sh ./
+COPY alembic ./alembic
 COPY app ./app
 
 EXPOSE 8000
+ENTRYPOINT ["./docker-entrypoint.sh"]
 
 # ---- dev: adds test tooling; used by docker-compose -------------------------
 FROM base AS dev

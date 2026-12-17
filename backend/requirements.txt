@@ -1,3 +1,10 @@
 # Runtime dependencies (installed in every backend image).
 fastapi==0.168.1
 uvicorn[standard]==0.58.0
+pydantic[email]==2.14.4          # EmailStr validation (pulls in email-validator)
+pydantic-settings==2.16.4        # typed settings loaded from environment variables
+SQLAlchemy==2.1.10               # ORM / Core, 2.0-style API
+psycopg[binary]==3.3.10          # PostgreSQL driver (Psycopg 3)
+alembic==1.20.1                  # schema migrations
+pwdlib[argon2]==0.4.2            # Argon2id password hashing
+PyJWT==2.15.1                    # signed JWT access tokens

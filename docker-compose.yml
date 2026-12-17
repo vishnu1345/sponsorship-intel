@@ -37,7 +37,22 @@ services:
       context: ./backend
       target: dev
     environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      # Isolated database for pytest (created and migrated by the test suite).
+      TEST_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}_test
+      RUN_MIGRATIONS: "true"
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env (see .env.example)}
+      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-1440}
+      JWT_ISSUER: ${JWT_ISSUER:-sponsorship-intel}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-sponsorship-intel-web}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
+      TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:?set TRUSTED_ORIGINS in .env (see .env.example)}
+      AUTH_RATE_LIMIT_MAX: ${AUTH_RATE_LIMIT_MAX:-10}
+      AUTH_RATE_LIMIT_WINDOW_SECONDS: ${AUTH_RATE_LIMIT_WINDOW_SECONDS:-60}
+      # The Next.js proxy forwards client-supplied X-Forwarded-For unchanged, so it is
+      # not trusted; see CLAUDE.md > Rate limiting.
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
     ports:
       - "127.0.0.1:${BACKEND_HOST_PORT:-8000}:8000"
     depends_on:

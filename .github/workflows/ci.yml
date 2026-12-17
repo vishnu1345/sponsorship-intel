@@ -21,6 +21,22 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    services:
+      # Disposable, isolated PostgreSQL for tests (same image as the Compose stack).
+      postgres:
+        image: pgvector/pgvector:1.0.0-pg17-trixie
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-ephemeral-only  # throwaway container, never reachable outside the runner
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U ci"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql://ci:ci-ephemeral-only@localhost:5432/sponsorship_intel_test
+      # JWT_SECRET is generated randomly by tests/conftest.py for each run.
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -67,7 +83,12 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Create CI environment file from placeholders
-        run: cp .env.example .env
+        run: |
+          cp .env.example .env
+          secret="$(openssl rand -hex 48)"
+          echo "::add-mask::$secret"
+          sed -i "s|^JWT_SECRET=$|JWT_SECRET=${secret}|" .env
+          grep -q "^JWT_SECRET=.\{64,\}" .env
 
       - name: Validate compose file
         run: docker compose config --quiet
@@ -83,8 +104,18 @@ jobs:
       - name: Wait for services and run health checks (bounded)
         run: scripts/verify-stack.sh
 
-      - name: Run backend tests inside the container
+      - name: Verify migrations applied and models match
+        run: |
+          docker compose exec -T backend alembic current | grep -q "(head)"
+          docker compose exec -T backend alembic check
+
+      - name: Run backend tests inside the container (isolated _test database)
         run: docker compose exec -T backend pytest -v -W error
+
+      - name: End-to-end auth checks through the Next.js proxy
+        run: |
+          set -a; . ./.env; set +a
+          python3 scripts/e2e_auth.py
 
       - name: Print service status and logs on failure
         if: failure()

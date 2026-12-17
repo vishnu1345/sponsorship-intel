@@ -1,8 +1,47 @@
 """FastAPI application entry point for the sponsorship-intel backend."""
 
-from fastapi import FastAPI
+import logging
 
-app = FastAPI(title="sponsorship-intel API", version="0.1.0")
+from fastapi import FastAPI, Request, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from app.config import get_settings
+from app.routers import auth, notes, users
+
+logger = logging.getLogger("app")
+
+# Fail fast at startup if required settings (e.g. JWT_SECRET) are missing or unsafe.
+get_settings()
+
+app = FastAPI(title="sponsorship-intel API", version="0.2.0")
+app.include_router(auth.router)
+app.include_router(users.router)
+app.include_router(notes.router)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    # Pydantic errors echo the rejected value ("input"); drop it so passwords are never
+    # reflected in responses.
+    errors = [
+        {k: v for k, v in err.items() if k in {"type", "loc", "msg"}} for err in exc.errors()
+    ]
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"detail": jsonable_encoder(errors)},
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    # Log the exception type and route only; never return internals to the client.
+    logger.error("Unhandled %s on %s %s", type(exc).__name__, request.method, request.url.path)
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": "Internal server error"},
+    )
 
 
 @app.get("/health")

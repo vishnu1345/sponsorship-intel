@@ -1,0 +1,114 @@
+"""Test setup: an isolated PostgreSQL database, migrated with Alembic.
+
+TEST_DATABASE_URL must point at a database whose name ends in `_test`; it is created
+if missing and its tables are truncated before every test. The application's
+DATABASE_URL is overridden so tests can never touch the development database.
+"""
+
+import os
+import secrets
+from collections.abc import Iterator
+from urllib.parse import urlsplit
+
+import pytest
+
+_test_url = os.environ.get("TEST_DATABASE_URL")
+if not _test_url:
+    raise pytest.UsageError(
+        "TEST_DATABASE_URL is not set. Point it at an isolated database ending in '_test', "
+        "e.g. postgresql://user:pass@localhost:5432/sponsorship_intel_test"
+    )
+_test_db_name = urlsplit(_test_url).path.lstrip("/")
+if not _test_db_name.endswith("_test"):
+    raise pytest.UsageError(f"Refusing to run: test database name must end in '_test' (got {_test_db_name!r})")
+
+# Must happen before the app (and its cached settings/engine) is imported.
+os.environ["DATABASE_URL"] = _test_url
+os.environ["ENVIRONMENT"] = "test"
+os.environ.setdefault("JWT_SECRET", secrets.token_urlsafe(48))  # random per run, never hardcoded
+os.environ["AUTH_COOKIE_SECURE"] = "false"  # TestClient talks plain HTTP
+os.environ["TRUSTED_ORIGINS"] = "http://testserver,http://localhost:3000"
+os.environ["AUTH_RATE_LIMIT_MAX"] = "0"  # disabled except in the dedicated test
+os.environ["TRUST_PROXY_HEADERS"] = "false"
+
+from alembic import command  # noqa: E402
+from alembic.config import Config  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine, text  # noqa: E402
+
+from app.db import get_engine, normalize_database_url  # noqa: E402
+from app.rate_limit import limiter  # noqa: E402
+
+BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _ensure_database() -> None:
+    parts = urlsplit(normalize_database_url(_test_url))
+    admin_url = parts._replace(path="/postgres").geturl()
+    engine = create_engine(admin_url, isolation_level="AUTOCOMMIT")
+    with engine.connect() as conn:
+        exists = conn.scalar(text("SELECT 1 FROM pg_database WHERE datname = :n"), {"n": _test_db_name})
+        if not exists:
+            conn.execute(text(f'CREATE DATABASE "{_test_db_name}"'))
+    engine.dispose()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _migrated_database() -> Iterator[None]:
+    _ensure_database()
+    cfg = Config(os.path.join(BACKEND_DIR, "alembic.ini"))
+    cfg.attributes["database_url"] = _test_url
+    command.upgrade(cfg, "head")
+    yield
+    get_engine().dispose()
+
+
+@pytest.fixture(autouse=True)
+def _clean_state() -> Iterator[None]:
+    with get_engine().begin() as conn:
+        conn.execute(text("TRUNCATE notes, users RESTART IDENTITY CASCADE"))
+    limiter.reset()
+    yield
+
+
+@pytest.fixture
+def make_client() -> Iterator:
+    from app.main import app
+
+    clients: list[TestClient] = []
+
+    def _make() -> TestClient:
+        c = TestClient(app)
+        clients.append(c)
+        return c
+
+    yield _make
+    for c in clients:
+        c.close()
+
+
+@pytest.fixture
+def client(make_client) -> TestClient:
+    return make_client()
+
+
+PASSWORD = "correct horse battery staple"  # 28 chars, test-only fixture value
+
+
+def signup(client: TestClient, email: str, password: str = PASSWORD):
+    return client.post("/auth/signup", json={"email": email, "password": password})
+
+
+def login(client: TestClient, email: str, password: str = PASSWORD):
+    return client.post("/auth/login", json={"email": email, "password": password})
+
+
+def register_and_login(client: TestClient, email: str) -> dict:
+    assert signup(client, email).status_code == 201
+    resp = login(client, email)
+    assert resp.status_code == 200
+    return resp.json()
+
+
+def csrf_headers(client: TestClient) -> dict[str, str]:
+    return {"X-CSRF-Token": client.cookies.get("si_csrf") or ""}
