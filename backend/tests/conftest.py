@@ -73,7 +73,8 @@ def _clean_state() -> Iterator[None]:
             "source_industries, articles, crawl_runs, source_crawl_state, sources, article_embeddings, "
             "article_duplicate_links, article_entities, article_brands, events, event_articles, "
             "discovery_evidence, discovery_candidates, agent_tool_calls, agent_runs, "
-            "brand_niches, niches, brand_embeddings, niche_embeddings "
+            "brand_niches, niches, brand_embeddings, niche_embeddings, event_embeddings, event_intent_scores, "
+            "creator_niches, creator_embeddings, leads, lead_feedback, matching_runs "
             "RESTART IDENTITY CASCADE"
         ))
         # brand_taxonomy_terms is migration-managed reference data: never truncated.

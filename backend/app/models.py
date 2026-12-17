@@ -106,6 +106,9 @@ class CreatorProfile(TimestampMixin, Base):
         CheckConstraint(
             f"ig_handle ~ '{IG_HANDLE_PATTERN}'", name="ck_creator_profiles_ig_handle_format"
         ),
+        CheckConstraint("content_description IS NULL OR char_length(content_description) <= 500",
+                        name="ck_creator_profiles_content_description_length"),
+        CheckConstraint("cardinality(keywords) <= 20", name="ck_creator_profiles_keywords_count"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -119,6 +122,9 @@ class CreatorProfile(TimestampMixin, Base):
     audience_size: Mapped[int] = mapped_column(Integer, nullable=False)
     ig_handle: Mapped[str] = mapped_column(Text, nullable=False)
     onboarding_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Phase 9 (optional, creator-provided, used only for this creator's own recommendations):
+    content_description: Mapped[str | None] = mapped_column(Text)
+    keywords: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default="{}")
 
 
 
@@ -432,7 +438,11 @@ ENTITY_SOURCE_FIELDS = ("title", "summary")
 EXTRACTION_METHODS = ("spacy_ner", "known_brand_matcher")
 ENTITY_RESOLUTIONS = ("linked", "ambiguous", "unresolved")
 BRAND_LINK_METHODS = ("exact_name", "alias")
-EVENT_STATUSES = ("candidate",)
+# candidate: Phase 6 grouping, unreviewed. accepted / rejected: human review (Phase 9). Only accepted events
+# can become creator-facing leads; expiry is computed (expires_at / freshness), never a stored status.
+EVENT_STATUSES = ("candidate", "accepted", "rejected")
+EVENT_ORIGINS = ("article_grouping", "discovery_candidate")
+EVENT_DATE_SOURCES = ("reviewer", "discovery_evidence")
 
 
 class ArticleEmbedding(Base):
@@ -575,16 +585,32 @@ class ArticleBrand(Base):
 
 
 class Event(TimestampMixin, Base):
-    """Event CANDIDATE: >= 2 articles about one brand that look like the same announcement.
-    Not verified; not a sponsorship opportunity. name/description are copied verbatim from
-    the representative article (no generated text)."""
+    """Brand event. origin article_grouping: Phase 6 candidate (>= 2 articles about one brand that look like the
+    same announcement; name/description copied verbatim from the representative article). origin
+    discovery_candidate: created when a reviewer accepts a Phase 7 discovery candidate (title/observed fact
+    as reviewed). Not a sponsorship opportunity unless accepted (status) and eligible (app.matching)."""
 
     __tablename__ = "events"
     __table_args__ = (
         CheckConstraint(_in_list("status", EVENT_STATUSES), name="ck_events_status"),
+        CheckConstraint(_in_list("origin", EVENT_ORIGINS), name="ck_events_origin"),
         CheckConstraint("last_seen_at >= first_seen_at", name="ck_events_seen_order"),
+        CheckConstraint("origin <> 'article_grouping' OR (representative_article_id IS NOT NULL "
+                        "AND embedding_model IS NOT NULL AND embedding_model_revision IS NOT NULL)",
+                        name="ck_events_grouping_fields"),
+        CheckConstraint("signal_type IS NULL OR signal_type ~ '^[a-z][a-z0-9_]{1,49}$'",
+                        name="ck_events_signal_type_format"),
+        CheckConstraint("status <> 'accepted' OR (signal_type IS NOT NULL AND reviewed_at IS NOT NULL)",
+                        name="ck_events_accepted_reviewed"),
+        CheckConstraint("NOT creator_collaboration_confirmed OR status = 'accepted'",
+                        name="ck_events_confirmed_accepted"),
+        CheckConstraint("(event_date IS NULL) = (event_date_source IS NULL)", name="ck_events_date_source"),
+        CheckConstraint("event_date_source IS NULL OR " + _in_list("event_date_source", EVENT_DATE_SOURCES),
+                        name="ck_events_date_source_values"),
+        CheckConstraint("min_audience_size IS NULL OR min_audience_size >= 0", name="ck_events_min_audience"),
         UniqueConstraint("id", "brand_id", name="uq_events_id_brand"),  # composite FK target
         Index("ix_events_brand_first_seen", "brand_id", "first_seen_at"),
+        Index("ix_events_status", "status"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -594,14 +620,25 @@ class Event(TimestampMixin, Base):
     name: Mapped[str] = mapped_column(Text, nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="candidate")
-    representative_article_id: Mapped[uuid.UUID] = mapped_column(
+    representative_article_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("articles.id", ondelete="RESTRICT", name="fk_events_representative_article_id"),
-        nullable=False,
     )
-    embedding_model: Mapped[str] = mapped_column(Text, nullable=False)
-    embedding_model_revision: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding_model: Mapped[str | None] = mapped_column(Text)
+    embedding_model_revision: Mapped[str | None] = mapped_column(Text)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # Phase 9: provenance and human review. Every value below is entered by a reviewer from evidence (or copied
+    # from a reviewed discovery candidate); nothing is inferred by a model.
+    origin: Mapped[str] = mapped_column(Text, nullable=False, server_default="article_grouping")
+    signal_type: Mapped[str | None] = mapped_column(Text)
+    event_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # known date of the event itself
+    event_date_source: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # explicit deadline / campaign end
+    creator_collaboration_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    has_unresolved_information: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    min_audience_size: Mapped[int | None] = mapped_column(Integer)  # explicit brand requirement in the evidence
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_notes: Mapped[str | None] = mapped_column(Text)
 
 
 class EventArticle(Base):
@@ -959,3 +996,203 @@ class NicheEmbedding(_EntityEmbeddingMixin, Base):
         Integer, ForeignKey("embedding_versions.id", ondelete="RESTRICT", name="fk_niche_embeddings_version"),
         nullable=False,
     )
+
+
+class EventEmbedding(_EntityEmbeddingMixin, Base):
+    """Phase 9: one embedding per accepted event and version (brand, signal, title, reviewed fact, article titles).
+    Exact scans only: accepted events are few."""
+
+    __tablename__ = "event_embeddings"
+    __table_args__ = _entity_embedding_args("event_embeddings", "event", hnsw=False)
+
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("events.id", ondelete="CASCADE", name="fk_event_embeddings_event_id_events"),
+        nullable=False,
+    )
+    embedding_version_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("embedding_versions.id", ondelete="RESTRICT", name="fk_event_embeddings_version"),
+        nullable=False,
+    )
+
+
+class EventIntentScore(Base):
+    """Phase 9: creator-independent brand intent score of an event, per scoring version (computed once per
+    matching run and reused for every creator). Shared platform data."""
+
+    __tablename__ = "event_intent_scores"
+    __table_args__ = (
+        PrimaryKeyConstraint("event_id", "scoring_version", name="pk_event_intent_scores"),
+        CheckConstraint("intent_score >= 0 AND intent_score <= 100", name="ck_event_intent_scores_range"),
+    )
+
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("events.id", ondelete="CASCADE", name="fk_event_intent_scores_event_id"),
+        nullable=False,
+    )
+    scoring_version: Mapped[str] = mapped_column(Text, nullable=False)
+    intent_score: Mapped[float] = mapped_column(Numeric(5, 2), nullable=False)
+    breakdown: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+# =============================================================================================
+# Phase 9: personalized matching. TENANT-OWNED private data: every table below belongs to one creator
+# profile (and through it to one user). Never exposed by shared search or agent tools.
+# =============================================================================================
+
+LEAD_STATUSES = ("active", "saved", "dismissed", "expired", "withdrawn")
+LEAD_TIERS = ("high", "medium", "low")
+LEAD_FEEDBACK_ACTIONS = ("save", "unsave", "dismiss", "restore", "relevant", "not_relevant", "clear_relevance")
+RELEVANCE_FEEDBACK = ("relevant", "not_relevant")
+MATCHING_RUN_STATUSES = ("running", "completed", "partial", "failed")
+
+
+class CreatorNiche(Base):
+    """Niches a creator selected for themselves (never assigned from embeddings)."""
+
+    __tablename__ = "creator_niches"
+    __table_args__ = (
+        PrimaryKeyConstraint("creator_profile_id", "niche_id", name="pk_creator_niches"),
+        Index("ix_creator_niches_niche_id", "niche_id"),
+    )
+
+    creator_profile_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("creator_profiles.id", ondelete="CASCADE", name="fk_creator_niches_creator"),
+        nullable=False,
+    )
+    niche_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("niches.id", ondelete="RESTRICT", name="fk_creator_niches_niche"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class CreatorEmbedding(Base):
+    """Private creator profile embedding. The input text is NOT stored (only its hash), so no copy of the
+    creator's description leaves the profile row."""
+
+    __tablename__ = "creator_embeddings"
+    __table_args__ = (
+        UniqueConstraint("creator_profile_id", "embedding_version_id", name="uq_creator_embeddings_creator_version"),
+        CheckConstraint(f"dimensions = {EMBEDDING_DIMENSIONS}", name="ck_creator_embeddings_dimensions"),
+        CheckConstraint("input_hash ~ '^[0-9a-f]{64}$'", name="ck_creator_embeddings_input_hash_format"),
+        Index("ix_creator_embeddings_version", "embedding_version_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    creator_profile_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("creator_profiles.id", ondelete="CASCADE",
+                                       name="fk_creator_embeddings_creator"), nullable=False,
+    )
+    embedding_version_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("embedding_versions.id", ondelete="RESTRICT", name="fk_creator_embeddings_version"),
+        nullable=False,
+    )
+    model_name: Mapped[str] = mapped_column(Text, nullable=False)
+    model_revision: Mapped[str] = mapped_column(Text, nullable=False)
+    dimensions: Mapped[int] = mapped_column(Integer, nullable=False)
+    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIMENSIONS), nullable=False)
+    input_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    truncated: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    pipeline_version: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class Lead(TimestampMixin, Base):
+    """A personalized, explainable recommendation of one accepted event for one creator. Ownership is the
+    creator profile (-> user); the brand is pinned to the event's brand by a composite FK."""
+
+    __tablename__ = "leads"
+    __table_args__ = (
+        UniqueConstraint("creator_id", "event_id", name="uq_leads_creator_event"),
+        UniqueConstraint("id", "creator_id", name="uq_leads_id_creator"),  # composite FK target (feedback)
+        ForeignKeyConstraint(["event_id", "brand_id"], ["events.id", "events.brand_id"], ondelete="CASCADE",
+                             name="fk_leads_event_brand"),
+        CheckConstraint(_in_list("status", LEAD_STATUSES), name="ck_leads_status"),
+        CheckConstraint(_in_list("tier", LEAD_TIERS), name="ck_leads_tier"),
+        CheckConstraint("relevance_feedback IS NULL OR " + _in_list("relevance_feedback", RELEVANCE_FEEDBACK),
+                        name="ck_leads_relevance_feedback"),
+        CheckConstraint("intent_score BETWEEN 0 AND 100 AND compatibility_score BETWEEN 0 AND 100 "
+                        "AND freshness_score BETWEEN 0 AND 100 AND score BETWEEN 0 AND 100", name="ck_leads_score_ranges"),
+        CheckConstraint("last_scored_at >= first_matched_at", name="ck_leads_scored_order"),
+        Index("ix_leads_creator_status_score", "creator_id", "status", text("score DESC"), "id"),
+        Index("ix_leads_creator_score", "creator_id", text("score DESC"), "id"),
+        Index("ix_leads_event_id", "event_id"),
+        Index("ix_leads_brand_id", "brand_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    creator_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("creator_profiles.id", ondelete="CASCADE", name="fk_leads_creator_id"),
+        nullable=False,
+    )
+    brand_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("brands.id", ondelete="RESTRICT", name="fk_leads_brand_id"), nullable=False,
+    )
+    event_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    intent_score: Mapped[float] = mapped_column(Numeric(5, 2), nullable=False)
+    compatibility_score: Mapped[float] = mapped_column(Numeric(5, 2), nullable=False)
+    freshness_score: Mapped[float] = mapped_column(Numeric(5, 2), nullable=False)
+    score: Mapped[float] = mapped_column(Numeric(5, 2), nullable=False)
+    tier: Mapped[str] = mapped_column(Text, nullable=False)
+    score_breakdown: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    scoring_version: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="active")
+    status_changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    relevance_feedback: Mapped[str | None] = mapped_column(Text)
+    feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    first_matched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_scored_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # set ONLY on real delivery
+
+
+class LeadFeedback(Base):
+    """Append-only history of creator actions on their own leads (a repeated identical action adds no row)."""
+
+    __tablename__ = "lead_feedback"
+    __table_args__ = (
+        ForeignKeyConstraint(["lead_id", "creator_id"], ["leads.id", "leads.creator_id"], ondelete="CASCADE",
+                             name="fk_lead_feedback_lead_creator"),
+        CheckConstraint(_in_list("action", LEAD_FEEDBACK_ACTIONS), name="ck_lead_feedback_action"),
+        Index("ix_lead_feedback_lead_created", "lead_id", "created_at"),
+        Index("ix_lead_feedback_creator_id", "creator_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    lead_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    creator_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    action: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class MatchingRun(Base):
+    """History of matching jobs. Counts and sanitized error summaries only (no creator content)."""
+
+    __tablename__ = "matching_runs"
+    __table_args__ = (
+        CheckConstraint(_in_list("status", MATCHING_RUN_STATUSES), name="ck_matching_runs_status"),
+        CheckConstraint("(status = 'running') = (finished_at IS NULL)", name="ck_matching_runs_finished"),
+        Index("ix_matching_runs_started_at", "started_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    trigger: Mapped[str] = mapped_column(Text, nullable=False)  # scheduled | manual | creator | event
+    scope: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    scoring_version: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding_version_id: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="running")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    eligible_events: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    creators_selected: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    creators_processed: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    candidates_retrieved: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    leads_created: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    leads_updated: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    excluded_ineligible: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    leads_expired: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    leads_withdrawn: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    embeddings_generated: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    error_summary: Mapped[str | None] = mapped_column(Text)

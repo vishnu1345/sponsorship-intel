@@ -4,7 +4,7 @@ Foundation for the Sponsorship Intel SaaS: a **Next.js (App Router, TypeScript)*
 a **FastAPI (Python 3.12)** backend and **PostgreSQL 17 + pgvector**, all run locally with
 Docker Compose. Only free, open-source tooling is used.
 
-> Status: Phase 8. Email/password auth (Argon2id, JWT in HttpOnly cookies, CSRF protection),
+> Status: Phase 9. Email/password auth (Argon2id, JWT in HttpOnly cookies, CSRF protection),
 > per-user tenant isolation, and **creator onboarding** (profile, categories, terms acceptance).
 > Instagram details are **self-reported and unverified**: there is no Instagram integration yet (the Basic
 > Display API is discontinued; a future phase will use Meta's official APIs for Business/Creator accounts).
@@ -30,7 +30,15 @@ Docker Compose. Only free, open-source tooling is used.
 > multilingual embeddings** (`paraphrase-multilingual-MiniLM-L12-v2`, 384-d, explicit active version, controlled
 > backfill → calibrate → activate → rollback), brand and niche embeddings, partial **HNSW** indexes, and
 > `GET /search`: separate ranked lists of articles, brands and niches in `keyword`, `semantic` or `hybrid`
-> (reciprocal rank fusion) mode. Keyword search works without the model. No personalized matching.
+> (reciprocal rank fusion) mode. Keyword search works without the model.
+> Phase 9 adds **explainable, personalized sponsorship opportunity recommendations** ("leads"). A `matching-worker`
+> scores **reviewed** brand events (never pending, rejected or duplicate candidates) for every onboarded creator:
+> a creator-independent, evidence-based **intent** score, a creator-specific **compatibility** score (category →
+> industry map, private creator embedding vs event/brand embeddings, curated niches and creator keywords) and
+> **freshness**, combined as `0.40·intent + 0.45·compatibility + 0.15·freshness` with minimum intent and
+> compatibility thresholds. Every lead carries a full breakdown and deterministic, evidence-based reasons. Scores are
+> **ranking scores, not probabilities** of sponsorship, collaboration or revenue. Creators read their own leads and
+> give feedback at `/creators/me/leads`; nothing is sent to anyone (no notifications, no outreach).
 
 ## Quick start
 
@@ -154,6 +162,33 @@ The response has separate `articles`, `brands` and `niches` arrays (never one mi
 used, the embedding version and scores. Cosine similarity is a ranking signal, **not a probability** of relevance
 or sponsorship intent. If the query-embedding service is down, hybrid search degrades to keyword search
 (`semantic_available: false`); `mode=semantic` answers 503. See CLAUDE.md "Phase 8".
+
+### Leads (Phase 9)
+
+```bash
+# Review an event (only accepted events can become recommendations; values must come from the evidence)
+docker compose exec backend python -m app.matching.review events --status candidate
+docker compose exec backend python -m app.matching.review accept <event-id> --signal-type product_launch \
+    [--event-date 2026-12-20] [--expires-at 2026-12-31] [--collaboration-confirmed] [--unresolved] [--min-audience N]
+# Accepting a discovery candidate about a registered brand creates its event automatically:
+docker compose exec backend python -m app.agents.review decide <candidate-id> accept
+# Matching runs daily in `matching-worker`; run it now / for one creator / for one event:
+docker compose exec matching-worker python -m app.workers.matching_worker --once
+docker compose exec matching-worker python -m app.workers.matching_worker --once --creator-id <profile-id>
+docker compose exec matching-worker python -m app.workers.matching_worker --once --event-id <event-id>
+docker compose exec backend python -m app.matching.review runs | lead <lead-id>     # history; why a lead scored
+# Creator API (cookie through the proxy; feedback needs X-CSRF-Token)
+curl -s -b jar.txt "http://localhost:3000/api/creators/me/leads?min_score=50&sort=score&page_size=20"
+curl -s -b jar.txt "http://localhost:3000/api/creators/me/leads/<lead-id>"
+curl -s -b jar.txt -X POST http://localhost:3000/api/creators/me/leads/<lead-id>/feedback -H "Origin: $O" \
+  -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -d '{"action":"save"}'
+curl -s -b jar.txt -X PUT http://localhost:3000/api/creators/me/matching-profile -H "Origin: $O" \
+  -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -d '{"keywords":["sunscreen"],"niche_ids":[]}'
+```
+
+Leads are private to their creator (ownership from the session, never from a client-supplied id; others' leads
+answer 404). `last_notified_at` is never set by matching or viewing; a 14-day notification cooldown only affects
+`notification_eligible`. See CLAUDE.md "Phase 9" for the formulas, configuration, evaluation and limits.
 
 ### Admin API example
 

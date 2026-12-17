@@ -13,7 +13,11 @@ SIGNAL_TYPES: dict[str, str] = {
     "seasonal_promotion": "A seasonal or festive sale, offer or promotion",
     "public_creator_recruitment": "A public call for creators/influencers to apply or collaborate",
     "other": "Another brand event relevant to creator sponsorship research",
+    # Phase 9 (appended):
+    "explicit_collaboration_invitation": "The brand explicitly invites creators or partners to collaborate",
+    "general_brand_news": "Brand news without a marketing or collaboration angle",
 }
 
 # Signal types that, with explicit evidence, a reviewer MAY mark as confirmed sponsorship intent.
-CONFIRMABLE_SIGNAL_TYPES = frozenset({"influencer_campaign", "public_creator_recruitment"})
+CONFIRMABLE_SIGNAL_TYPES = frozenset({"influencer_campaign", "public_creator_recruitment",
+                                      "explicit_collaboration_invitation"})

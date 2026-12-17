@@ -6,8 +6,9 @@
     python -m app.agents.review run <id>                  # full execution trace
     python -m app.agents.review decide <id> accept|reject|duplicate [--notes TEXT] [--sponsorship-confirmed]
 
-Review only changes the candidate row. It never creates brands or events, never publishes
-anything to creators and never contacts anyone. --sponsorship-confirmed is allowed only when
+Review changes the candidate row and, when a candidate about a REGISTERED brand is accepted, creates
+(or accepts) the corresponding event (Phase 9, app.matching.review.promote_candidate), which makes it eligible
+for creator recommendations. It never creates brands and never contacts anyone. --sponsorship-confirmed is allowed only when
 accepting a candidate whose signal type can state sponsorship intent (influencer campaign,
 public creator recruitment), and only a human can set it."""
 
@@ -38,12 +39,16 @@ def decide(session, candidate_id: uuid.UUID, decision: str, notes: str | None, c
         raise ValueError("candidate not found")
     status = DECISIONS[decision]
     if confirmed and (status != "accepted" or candidate.signal_type not in CONFIRMABLE_SIGNAL_TYPES):
-        raise ValueError("sponsorship can only be confirmed when accepting an influencer_campaign or "
-                         "public_creator_recruitment candidate")
+        raise ValueError("sponsorship can only be confirmed when accepting a candidate of type "
+                         + ", ".join(sorted(CONFIRMABLE_SIGNAL_TYPES)))
     candidate.status = status
     candidate.sponsorship_confirmed = confirmed
     candidate.review_notes = (notes or "").strip()[:1000] or None
     candidate.reviewed_at = now or datetime.now(UTC)
+    if status == "accepted":  # Phase 9: an accepted finding about a registered brand becomes an accepted event
+        from app.matching.review import promote_candidate
+
+        promote_candidate(session, candidate, candidate.reviewed_at)
     session.commit()
     return candidate
 

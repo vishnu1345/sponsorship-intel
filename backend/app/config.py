@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     query_embedding_concurrency: int = Field(default=4, ge=1, le=32)  # per API process
     search_rate_limit_max: int = Field(default=60, ge=0)  # per user per window; 0 disables
     search_rate_limit_window_seconds: int = Field(default=60, gt=0)
+    leads_rate_limit_max: int = Field(default=120, ge=0)  # per creator per window (lead reads + feedback); 0 disables
+    leads_rate_limit_window_seconds: int = Field(default=60, gt=0)
     search_candidate_pool: int = Field(default=50, ge=5, le=200)
     search_rrf_k: int = Field(default=60, ge=1, le=1000)
     search_hnsw_ef_search: int = Field(default=64, ge=10, le=1000)

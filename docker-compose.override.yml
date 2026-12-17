@@ -18,6 +18,12 @@ services:
       - ./backend/app:/app/app
       - ./backend/alembic:/app/alembic
 
+  matching-worker:
+    # No auto-reload: `docker compose restart matching-worker` after code changes.
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/alembic:/app/alembic
+
   article-processor:
     # No auto-reload: `docker compose restart article-processor` after code changes.
     volumes:

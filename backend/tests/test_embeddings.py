@@ -308,3 +308,21 @@ def test_failing_provider_returns_500_not_a_vector(server):
     assert httpx.post(f"{url}/embed", json={"text": "x"}).status_code == 500
 
 
+
+
+def test_document_embedding_endpoint_round_trip(server):
+    """Phase 9: /embed-documents (creator/event embeddings for the matching worker)."""
+    from app.embeddings.client import HttpDocumentEmbedder
+
+    _, holder, url = server
+    client = HttpDocumentEmbedder(url, timeout=2)
+    with pytest.raises(QueryEmbeddingUnavailable, match="503"):
+        client.embed_documents(["Creator content: Beauty"])
+    holder.provider = HashingEmbeddingProvider(max_input_tokens=3)
+    out = client.embed_documents(["one two", "one two three four five"])
+    assert (out.model_name, len(out.vectors), out.truncated) == ("test/hashing-bow", 2, [False, True])
+    assert out.vectors[0] == pytest.approx(HashingEmbeddingProvider().embed(["one two"])[0])
+    for body in ({"texts": []}, {"texts": [""]}, {"texts": ["x"] * 17}, {"texts": ["x" * 2001]}, {"text": "x"}):
+        assert httpx.post(f"{url}/embed-documents", json=body).status_code == 400
+    assert httpx.post(f"{url}/embed-documents", content="x" * (128 * 1024 + 1)).status_code == 413
+    client.close()

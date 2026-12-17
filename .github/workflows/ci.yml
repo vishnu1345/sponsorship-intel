@@ -142,10 +142,20 @@ jobs:
           docker compose run --rm --no-deps article-processor \
             pytest -v -W error tests/test_processing_units.py tests/test_processing_pipeline.py \
             tests/test_article_processor_worker.py tests/test_embeddings.py tests/test_search.py \
-            tests/test_search_eval.py
+            tests/test_search_eval.py tests/test_matching_scoring.py tests/test_matching_pipeline.py \
+            tests/test_matching_eval.py tests/test_matching_worked_example.py
           # Embedding-version CLI works offline (no model is loaded for these commands)
           docker compose exec -T backend python -m app.embeddings versions | grep -q "minilm-l6-v2 .*active"
           docker compose exec -T backend python -m app.embeddings coverage
+
+      - name: Matching worker completes a one-shot run and records its history (no model, no network)
+        # Phase 9. QUERY_EMBEDDING_URL is empty (article-processor is not running in CI): semantic relevance is
+        # recorded as a missing feature. The matching logic is covered by the deterministic tests above.
+        run: |
+          docker compose run --rm --no-deps -e QUERY_EMBEDDING_URL= matching-worker \
+            python -m app.workers.matching_worker --once
+          docker compose exec -T backend python -m app.matching.review runs --limit 1 | grep -q '"status": "completed"'
+          docker compose exec -T backend python -m app.matching.review events --limit 5
 
       - name: Discovery agent CLI completes a bounded manual run with the mock provider (no model, no web)
         # The `ollama` service (profile llm) is never started in CI: no model downloads. The agent

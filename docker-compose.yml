@@ -60,6 +60,8 @@ services:
       QUERY_EMBEDDING_URL: ${QUERY_EMBEDDING_URL:-http://article-processor:8001}
       SEARCH_RATE_LIMIT_MAX: ${SEARCH_RATE_LIMIT_MAX:-60}
       SEARCH_RATE_LIMIT_WINDOW_SECONDS: ${SEARCH_RATE_LIMIT_WINDOW_SECONDS:-60}
+      LEADS_RATE_LIMIT_MAX: ${LEADS_RATE_LIMIT_MAX:-120}
+      LEADS_RATE_LIMIT_WINDOW_SECONDS: ${LEADS_RATE_LIMIT_WINDOW_SECONDS:-60}
       SEARCH_HNSW_EF_SEARCH: ${SEARCH_HNSW_EF_SEARCH:-64}
     ports:
       - "127.0.0.1:${BACKEND_HOST_PORT:-8000}:8000"
@@ -105,6 +107,28 @@ services:
       backend:
         condition: service_healthy
     # SIGTERM -> finish the current source, then exit. Bounded by HTTP timeouts.
+    stop_grace_period: 60s
+    restart: unless-stopped
+
+  matching-worker:
+    # Phase 9: scores accepted events for onboarded creators and upserts their leads (daily by default).
+    # No model in this container: creator/event embeddings come from article-processor /embed-documents.
+    build:
+      context: ./backend
+      target: dev
+    command: ["python", "-m", "app.workers.matching_worker"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      RUN_MIGRATIONS: "false"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      QUERY_EMBEDDING_URL: ${QUERY_EMBEDDING_URL:-http://article-processor:8001}
+      MATCHING_INTERVAL_SECONDS: ${MATCHING_INTERVAL_SECONDS:-86400}
+      MATCHING_EMBEDDING_TIMEOUT_SECONDS: ${MATCHING_EMBEDDING_TIMEOUT_SECONDS:-60}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
     stop_grace_period: 60s
     restart: unless-stopped
 

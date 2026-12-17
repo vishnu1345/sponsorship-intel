@@ -346,7 +346,9 @@ def _search_articles_ranked(ctx: ToolContext, args: SearchArticlesIn) -> ToolOut
 
 def search_events(ctx: ToolContext, args: SearchEventsIn) -> ToolOutcome:
     start, end = _day_bounds(args)
-    where, params = ["true"], {"limit": args.limit}
+    # Phase 9: events created from discovery candidates may have no representative article; this tool shows
+    # article-grouped events with their representative only.
+    where, params = ["e.representative_article_id IS NOT NULL"], {"limit": args.limit}
     if args.brand_id:
         where.append("e.brand_id = :brand")
         params["brand"] = args.brand_id
