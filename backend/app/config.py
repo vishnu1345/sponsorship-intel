@@ -40,6 +40,18 @@ class Settings(BaseSettings):
     # Only trust X-Forwarded-For when the backend is reachable solely via a trusted proxy.
     trust_proxy_headers: bool = False
 
+    # --- Search (Phase 8) -----------------------------------------------------------------
+    # Query embeddings come from the article-processor's internal endpoint (empty: keyword search only).
+    query_embedding_url: str = Field(default="", max_length=200)
+    query_embedding_timeout_seconds: float = Field(default=3.0, gt=0, le=30)
+    query_embedding_concurrency: int = Field(default=4, ge=1, le=32)  # per API process
+    search_rate_limit_max: int = Field(default=60, ge=0)  # per user per window; 0 disables
+    search_rate_limit_window_seconds: int = Field(default=60, gt=0)
+    search_candidate_pool: int = Field(default=50, ge=5, le=200)
+    search_rrf_k: int = Field(default=60, ge=1, le=1000)
+    search_hnsw_ef_search: int = Field(default=64, ge=10, le=1000)
+    search_statement_timeout_ms: int = Field(default=5000, ge=100, le=60000)
+
     # --- Temporary internal admin API key (X-Admin-API-Key). Unset = admin API disabled. ---
     admin_api_key: SecretStr | None = None
 

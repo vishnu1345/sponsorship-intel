@@ -17,6 +17,12 @@ Failure handling
     marked `failed` ("interrupted") and retried the same way.
   * On graceful shutdown, claimed-but-unstarted articles are released back to `pending` without
     consuming an attempt.
+Embedding versions (Phase 8)
+  * The processor embeds with ONE version: the active row of `embedding_versions` (the worker loads that
+    model). Duplicate and event decisions use that version's vectors and calibrated thresholds.
+  * Each persist re-checks, under the processing lock, that its version is still active. If another version
+    was activated meanwhile, the article is released (VersionChanged) and the worker reloads the model,
+    so no article is ever decided in a retired vector space.
 Idempotency
   * Embeddings: unique (article, model, revision), upserted (refreshed when the input hash changes).
   * Entities: unique per (article, field, offsets, method, type), upserted; mentions that are no
@@ -40,6 +46,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.crawler.logfmt import kv
 from app.crawler.service import sanitize_error
+from app.embeddings.inputs import ARTICLE_PIPELINE
+from app.embeddings.versions import EmbeddingVersionInfo, get_for_model
 from app.models import EMBEDDING_DIMENSIONS
 from app.normalization import normalize_name
 from app.processing.config import ProcessingSettings
@@ -56,6 +64,10 @@ PROCESSING_LOCK_KEY = 0x5349_5250_0002  # serializes persist transactions across
 
 class ClaimLost(Exception):
     """The article is no longer claimed by this worker (recovered and re-claimed elsewhere)."""
+
+
+class VersionChanged(Exception):
+    """The processor's embedding version is no longer the active one: reload before processing more."""
 
 
 @dataclass(frozen=True)
@@ -81,6 +93,7 @@ class BatchResult:
     failed: int = 0
     released: int = 0
     claim_lost: int = 0
+    version_changed: bool = False
     embeddings: int = 0
     truncated_inputs: int = 0
     duplicates: Counter = field(default_factory=Counter)
@@ -97,6 +110,11 @@ class BatchResult:
 class CycleResult:
     recovered: int = 0
     batches: list[BatchResult] = field(default_factory=list)
+    entity_embeddings: int = 0
+
+    @property
+    def version_changed(self) -> bool:
+        return any(b.version_changed for b in self.batches)
 
     def total(self, name: str) -> int:
         return sum(getattr(b, name) for b in self.batches)
@@ -105,11 +123,25 @@ class CycleResult:
 class ArticleProcessor:
     def __init__(self, session_factory: sessionmaker[Session], settings: ProcessingSettings,
                  embedder: EmbeddingProvider, extractor: EntityExtractor, *,
+                 version: EmbeddingVersionInfo | None = None,
                  stop_event: threading.Event | None = None,
                  monotonic: Callable[[], float] = time.monotonic) -> None:
         if embedder.dimensions != EMBEDDING_DIMENSIONS:
             raise ValueError(f"embedding model has {embedder.dimensions} dimensions; the schema stores "
                              f"{EMBEDDING_DIMENSIONS}. A different model needs a new column/table (migration).")
+        if version is None:
+            with session_factory() as session:
+                version = get_for_model(session, embedder.model_name, embedder.model_revision)
+            if version is None:
+                raise ValueError(f"{embedder.model_name}@{embedder.model_revision} is not a registered embedding "
+                                 "version (python -m app.embeddings register)")
+        if (version.model_name, version.model_revision) != (embedder.model_name, embedder.model_revision):
+            raise ValueError("the embedding provider does not match the embedding version")
+        self.embedding_version = version
+        self.duplicate_threshold = settings.duplicate_similarity_threshold or version.duplicate_similarity_threshold
+        self.event_threshold = settings.event_similarity_threshold or version.event_similarity_threshold
+        if self.duplicate_threshold is None or self.event_threshold is None:
+            raise ValueError(f"embedding version {version.key} has no calibrated duplicate/event thresholds")
         self.session_factory = session_factory
         self.settings = settings
         self.embedder = embedder
@@ -241,10 +273,34 @@ class ArticleProcessor:
             if batch is None:
                 break
             result.batches.append(batch)
+            if batch.version_changed:
+                break
+        if self.settings.refresh_entity_embeddings and not self.stop.is_set():
+            result.entity_embeddings = self.refresh_entity_embeddings()
         logger.info(kv("processing.cycle.finish", batches=len(result.batches), recovered=result.recovered,
                        completed=result.total("completed"), failed=result.total("failed"),
                        released=result.total("released")))
         return result
+
+    def refresh_entity_embeddings(self) -> int:
+        """Embed active brands and niches whose embedding for the active version is missing or stale
+        (a registry or taxonomy edit changes the input hash). Only while this version is active."""
+        from app.embeddings.jobs import backfill_entities
+
+        with self.session_factory() as session:
+            active = session.execute(text("SELECT id FROM embedding_versions WHERE status = 'active'")).scalar()
+        if active != self.embedding_version.id:
+            return 0
+        done = 0
+        for kind in ("brands", "niches"):
+            try:
+                report = backfill_entities(self.session_factory, self.embedder, self.embedding_version, kind,
+                                           batch_size=self.settings.processing_batch_size, retries=0,
+                                           stop=self.stop, quiet=True)
+                done += report.embedded
+            except Exception as exc:  # never blocks article processing; retried next cycle
+                logger.error(kv("processing.entity_embeddings.failed", kind=kind, error=type(exc).__name__))
+        return done
 
     def process_batch(self, cycle_started_at: datetime | None = None) -> BatchResult | None:
         articles = self.claim_batch(self.settings.processing_batch_size, cycle_started_at)
@@ -288,6 +344,12 @@ class ArticleProcessor:
             except ClaimLost:
                 result.claim_lost += 1
                 logger.warning(kv("processing.article.claim_lost", article_id=article.id))
+            except VersionChanged:
+                result.version_changed = True
+                result.released += self.release(articles[index:])
+                logger.warning(kv("processing.version_changed", version=self.embedding_version.key,
+                                  released=len(articles) - index))
+                break
             except Exception as exc:
                 self.mark_failed(article, "persist", exc)
                 result.failed += 1
@@ -309,26 +371,31 @@ class ArticleProcessor:
             ).first()
             if current is None or current[0] != "processing" or current[1] != article.claimed_at:
                 raise ClaimLost(str(article.id))
+            active = session.execute(text("SELECT id FROM embedding_versions WHERE status = 'active'")).scalar()
+            if active != self.embedding_version.id:
+                raise VersionChanged(self.embedding_version.key)
 
             # 1. embedding (refreshed if the exact input changed)
             session.execute(
                 text("""
                     INSERT INTO article_embeddings (id, article_id, model_name, model_revision, dimensions,
-                                                    embedding, input_hash)
-                    VALUES (:id, :a, :m, :r, :d, CAST(:vec AS vector), :h)
+                                                    embedding, input_hash, embedding_version_id, pipeline_version)
+                    VALUES (:id, :a, :m, :r, :d, CAST(:vec AS vector), :h, :v, :p)
                     ON CONFLICT ON CONSTRAINT uq_article_embeddings_article_model DO UPDATE
-                    SET embedding = EXCLUDED.embedding, input_hash = EXCLUDED.input_hash, created_at = now()
+                    SET embedding = EXCLUDED.embedding, input_hash = EXCLUDED.input_hash,
+                        pipeline_version = EXCLUDED.pipeline_version, created_at = now()
                     WHERE article_embeddings.input_hash IS DISTINCT FROM EXCLUDED.input_hash
+                       OR article_embeddings.pipeline_version IS DISTINCT FROM EXCLUDED.pipeline_version
                 """),
                 {"id": uuid.uuid4(), "a": article.id, "m": model, "r": revision, "d": len(vector), "vec": vec,
-                 "h": emb_input.input_hash},
+                 "h": emb_input.input_hash, "v": self.embedding_version.id, "p": ARTICLE_PIPELINE},
             )
 
             # 2. duplicates
             matches = find_duplicates(
                 session, article_id=article.id, content_hash=article.content_hash, normalized_title=normalized_title,
                 effective_at=article.effective_at, vector=vec, model_name=model, model_revision=revision,
-                window_hours=s.duplicate_window_hours, similarity_threshold=s.duplicate_similarity_threshold,
+                window_hours=s.duplicate_window_hours, similarity_threshold=self.duplicate_threshold,
                 min_title_words=s.duplicate_min_title_words,
             )
             for link in store_duplicate_links(session, article.id, matches):
@@ -401,7 +468,7 @@ class ArticleProcessor:
                 action = assign_event(session, article_id=article.id, brand_id=brand_id,
                                       effective_at=article.effective_at, vector=vec, model_name=model,
                                       model_revision=revision, window_hours=s.event_window_hours,
-                                      threshold=s.event_similarity_threshold)
+                                      threshold=self.event_threshold)
                 if action is None or action.action == "already_member":
                     continue
                 if action.action == "created":

@@ -44,7 +44,7 @@ from app.agents.search import SearchError, SearchProvider, SearchUnavailable
 from app.agents.untrusted import TRUST_NOTE, clean, looks_like_injection
 from app.agents.web import HTML_TYPES, decode, extract
 from app.crawler.normalize import normalize_article_url
-from app.models import Article, Brand, BrandAlias, CreatorProfile, Source
+from app.models import Article, Brand, CreatorProfile, Source
 from app.normalization import normalize_name
 from app.taxonomy import CATEGORIES
 
@@ -90,6 +90,7 @@ class ToolContext:
     crawler_factory: Callable[[], Any] | None = None  # -> RssCrawler
     sequence: int = 0  # sequence number of the step being executed
     submitter: Callable[[ToolContext, Any], ToolOutcome] | None = None
+    query_embedder: Any = None  # app.embeddings.client.QueryEmbedder; None -> keyword search only
     _fetcher: Any = None
     _crawler: Any = None
     _robots: Any = None
@@ -224,25 +225,31 @@ def get_creator_demand(ctx: ToolContext, args: GetCreatorDemandIn) -> ToolOutcom
     return ToolOutcome(result, f"{len(categories)} categories with demand (k={k})")
 
 
+def _search_service(ctx: ToolContext):
+    from app.search.service import SearchService
+
+    return SearchService(ctx.session_factory, ctx.query_embedder)
+
+
+def _match_kind(r) -> str:
+    if r.exact_match:
+        return "exact_name"
+    return "keyword" if r.keyword_rank else "semantic_only"
+
+
 def search_brands(ctx: ToolContext, args: SearchBrandsIn) -> ToolOutcome:
-    q = normalize_name(args.query)
-    if not q:
+    """Registered brands via the shared search service: exact name/alias, substring, domain, industry key and
+    full-text matches, fused (RRF) with semantic brand similarity when query embeddings are available."""
+    if not normalize_name(args.query):
         raise ToolFailure("query has no letters or digits")
-    like = f"%{q.translate(_LIKE_ESCAPE)}%"
-    domain_like = f"%{args.query.strip().lower().translate(_LIKE_ESCAPE)}%"
+    mode = "hybrid" if ctx.query_embedder is not None else "keyword"
+    result = _search_service(ctx).search(args.query, types=("brands",), mode=mode, limit=args.limit)
+    ranked = result.ranked.get("brands", [])
     with ctx.session_factory() as s:
-        alias_match = select(BrandAlias.brand_id).where(BrandAlias.normalized_alias.like(like, escape="\\"))
-        industry_match = text(
-            "SELECT bc.brand_id FROM brand_classifications bc JOIN brand_taxonomy_terms t ON t.id = bc.term_id "
-            "WHERE t.key = :key").bindparams(key=args.query.strip().lower())
-        brands = s.scalars(
-            select(Brand).where(Brand.is_active.is_(True)).where(
-                Brand.normalized_name.like(like, escape="\\") | Brand.id.in_(alias_match)
-                | Brand.canonical_domain.like(domain_like, escape="\\") | Brand.id.in_(industry_match)
-            ).order_by(Brand.name).limit(args.limit)
-        ).all()
+        by_id = {b.id: b for b in s.scalars(select(Brand).where(Brand.id.in_([r.id for r in ranked])))}
         items = []
-        for b in brands:
+        for r in ranked:
+            b = by_id[r.id]
             ctx.ledger.seen_brand_ids.add(b.id)
             if b.website:
                 try:
@@ -253,12 +260,19 @@ def search_brands(ctx: ToolContext, args: SearchBrandsIn) -> ToolOutcome:
                 "brand_id": str(b.id), "name": b.name, "website": b.website,
                 "aliases": sorted(a.alias for a in b.aliases),
                 "industries": sorted(t.key for t in b.terms if t.classification_type == "industry"),
+                "match": _match_kind(r),
             })
-    note = "Only registered brands are listed. A brand not found here may be proposed by name (never invent ids)."
-    return ToolOutcome({"brands": items, "note": note}, f"{len(items)} registered brands for {args.query!r}")
+    note = ("Only registered brands are listed. A brand not found here may be proposed by name (never invent ids). "
+            "match=semantic_only means a related brand, not the one named in the query.")
+    payload = {"brands": items, "search_mode": result.mode, "note": note}
+    if result.degraded_reason:
+        payload["semantic_search"] = "unavailable"
+    return ToolOutcome(payload, f"{len(items)} registered brands for {args.query!r}")
 
 
 def search_articles(ctx: ToolContext, args: SearchArticlesIn) -> ToolOutcome:
+    if args.query and not args.similar_to_ref:
+        return _search_articles_ranked(ctx, args)
     start, end = _day_bounds(args)
     effective = "COALESCE(a.published_at, a.fetched_at)"
     where, params, order = ["s.is_active"], {"limit": args.limit}, f"{effective} DESC"
@@ -302,6 +316,32 @@ def search_articles(ctx: ToolContext, args: SearchArticlesIn) -> ToolOutcome:
         extra = {r[0]: {"cosine_similarity": round(float(r[2]), 3)} for r in found} if args.similar_to_ref else None
         items, refs = _article_payloads(ctx, s, rows, extra)
     return ToolOutcome({"articles": items, "note": TRUST_NOTE}, f"{len(items)} stored articles", evidence_refs=refs)
+
+
+def _search_articles_ranked(ctx: ToolContext, args: SearchArticlesIn) -> ToolOutcome:
+    """Query text: the shared search service (hybrid RRF of full-text and semantic article search in the
+    active embedding version; keyword only if query embeddings are unavailable). Active sources only."""
+    from app.search.service import SearchFilters
+
+    if not _tsquery_text(args.query):
+        raise ToolFailure("query has no searchable words")
+    start, end = _day_bounds(args)
+    mode = "hybrid" if ctx.query_embedder is not None else "keyword"
+    result = _search_service(ctx).search(
+        args.query, types=("articles",), mode=mode, limit=args.limit,
+        filters=SearchFilters(brand_id=args.brand_id, published_after=start, published_before=end))
+    ranked = result.ranked.get("articles", [])
+    with ctx.session_factory() as s:
+        found = s.execute(select(Article, Source.name).join(Source, Source.id == Article.source_id)
+                          .where(Article.id.in_([r.id for r in ranked]))).all()
+        by_id = {a.id: (a, name) for a, name in found}
+        rows = [by_id[r.id] for r in ranked]
+        extra = {r.id: {"match": _match_kind(r)} for r in ranked}
+        items, refs = _article_payloads(ctx, s, rows, extra)
+    payload = {"articles": items, "search_mode": result.mode, "note": TRUST_NOTE}
+    if result.degraded_reason:
+        payload["semantic_search"] = "unavailable"
+    return ToolOutcome(payload, f"{len(items)} stored articles ({result.mode})", evidence_refs=refs)
 
 
 def search_events(ctx: ToolContext, args: SearchEventsIn) -> ToolOutcome:

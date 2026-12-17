@@ -21,11 +21,11 @@ pytest.importorskip("en_core_web_sm")
 from sqlalchemy import text  # noqa: E402
 
 from app.db import get_sessionmaker  # noqa: E402
-from app.processing.config import DEFAULT_EMBEDDING_MODEL, DEFAULT_EMBEDDING_MODEL_REVISION  # noqa: E402
+from app.embeddings.versions import MINILM  # noqa: E402
 from app.processing.embeddings import SentenceTransformerProvider, build_input  # noqa: E402
 from app.processing.entities import EntityExtractor  # noqa: E402
 from app.processing.service import ArticleProcessor  # noqa: E402
-from tests.processing_helpers import add_article, add_brand, fixture_source, settings  # noqa: E402
+from tests.processing_helpers import activate_version_id, add_article, add_brand, fixture_source, settings  # noqa: E402
 
 ARTICLES = {  # SYNTHETIC fixtures: invented text, not real announcements
     "launch_a": ("Mamaearth launches new vitamin C sunscreen range for summer",
@@ -44,7 +44,7 @@ ARTICLES = {  # SYNTHETIC fixtures: invented text, not real announcements
 
 @pytest.fixture(scope="module")
 def models():
-    embedder = SentenceTransformerProvider(DEFAULT_EMBEDDING_MODEL, DEFAULT_EMBEDDING_MODEL_REVISION)
+    embedder = SentenceTransformerProvider(*MINILM)
     return embedder, EntityExtractor.load("en_core_web_sm")
 
 
@@ -57,6 +57,7 @@ def test_real_models_dimensions_and_input_limit(models):
 
 def test_real_pipeline_on_synthetic_fixtures(models):
     embedder, extractor = models
+    activate_version_id(1)  # the Phase 6 English model's version
     mama = add_brand("Mamaearth", ["Mama Earth"], domain="mamaearth.in")
     boat = add_brand("boAt", ["boAt Lifestyle"], domain="boat-lifestyle.com")
     ziv = add_brand("Zivame", domain="zivame.com")

@@ -141,7 +141,11 @@ jobs:
           docker compose run --rm --no-deps article-processor python -m app.workers.article_processor --help
           docker compose run --rm --no-deps article-processor \
             pytest -v -W error tests/test_processing_units.py tests/test_processing_pipeline.py \
-            tests/test_article_processor_worker.py
+            tests/test_article_processor_worker.py tests/test_embeddings.py tests/test_search.py \
+            tests/test_search_eval.py
+          # Embedding-version CLI works offline (no model is loaded for these commands)
+          docker compose exec -T backend python -m app.embeddings versions | grep -q "minilm-l6-v2 .*active"
+          docker compose exec -T backend python -m app.embeddings coverage
 
       - name: Discovery agent CLI completes a bounded manual run with the mock provider (no model, no web)
         # The `ollama` service (profile llm) is never started in CI: no model downloads. The agent
@@ -190,6 +194,8 @@ jobs:
           docker compose exec -T backend python -m app.seed | tee seed-second-run.txt
           grep -q "brands: created=0, updated=0, unchanged=3" seed-second-run.txt
           grep -q "sources: created=0, updated=0, unchanged=3" seed-second-run.txt
+          grep -q "niches: created=0, unchanged=28" seed-second-run.txt
+          grep -q "brand_niches: created=0, unchanged=4" seed-second-run.txt
           set -a; . ./.env; set +a
           python3 scripts/e2e_registry.py
 

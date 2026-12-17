@@ -16,7 +16,10 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
-from app.models import Brand, Source
+from sqlalchemy import select
+
+from app.models import Brand, BrandNiche, Niche, Source
+from app.niches import check_parent, clean_keywords
 from app.normalization import (
     canonical_domain,
     normalize_country_code,
@@ -34,17 +37,22 @@ from app.registry_service import (
     set_brand_website,
     set_source_url,
 )
-from app.seed_data import SEED_BRANDS, SEED_SOURCES, SeedBrand, SeedSource
+from app.seed_data import SEED_BRAND_NICHES, SEED_BRANDS, SEED_NICHES, SEED_SOURCES, SeedBrand, SeedNiche, SeedSource
 
 
 @dataclass
 class SeedReport:
     brands: Counter = field(default_factory=Counter)
     sources: Counter = field(default_factory=Counter)
+    niches: Counter = field(default_factory=Counter)
+    brand_niches: Counter = field(default_factory=Counter)
 
     def __str__(self) -> str:
         fmt = lambda c: ", ".join(f"{k}={c[k]}" for k in ("created", "updated", "unchanged", "skipped_manual"))  # noqa: E731
-        return f"brands: {fmt(self.brands)}\nsources: {fmt(self.sources)}"
+        niche_fmt = lambda c: ", ".join(f"{k}={c[k]}" for k in ("created", "unchanged", "kept_existing"))  # noqa: E731
+        return (f"brands: {fmt(self.brands)}\nsources: {fmt(self.sources)}\nniches: {niche_fmt(self.niches)}\n"
+                f"brand_niches: created={self.brand_niches['created']}, unchanged={self.brand_niches['unchanged']}, "
+                f"skipped={self.brand_niches['skipped']}")
 
 
 def _brand_snapshot(b: Brand) -> tuple:
@@ -100,6 +108,48 @@ def _seed_source(db: Session, data: SeedSource) -> str:
     return "unchanged" if _source_snapshot(source) == before else "updated"
 
 
+def _seed_niche(db: Session, data: SeedNiche) -> str:
+    """Niches are matched by slug. A missing niche is created; an existing one is never overwritten
+    (niches have no origin column, so a seed run cannot tell an admin's edit from seed data):
+    it is reported `kept_existing` when it differs from this file."""
+    parent_id = db.scalar(select(Niche.id).where(Niche.slug == data["parent"])) if data["parent"] else None
+    if data["parent"] and parent_id is None:
+        raise ValueError(f"seed niche {data['slug']}: parent {data['parent']} not seeded before it")
+    existing = db.scalar(select(Niche).where(Niche.slug == data["slug"]))
+    keywords = clean_keywords(data["keywords"])
+    if existing is not None:
+        same = (existing.name, existing.description, list(existing.keywords), existing.parent_id) == (
+            data["name"], data["description"], keywords, parent_id)
+        return "unchanged" if same else "kept_existing"
+    niche = Niche(name=data["name"], slug=data["slug"], description=data["description"], keywords=keywords,
+                  is_active=True)
+    check_parent(db, None, parent_id)
+    niche.parent_id = parent_id
+    db.add(niche)
+    db.flush()
+    return "created"
+
+
+def _seed_brand_niches(db: Session, report: SeedReport) -> None:
+    """Adds missing seed assignments for SEED brands only; never removes or changes existing links."""
+    for brand_name, slugs in SEED_BRAND_NICHES.items():
+        brand = db.scalar(select(Brand).where(Brand.normalized_name == normalize_name(brand_name),
+                                              Brand.discovery_method == "seed"))
+        if brand is None:
+            report.brand_niches["skipped"] += len(slugs)
+            continue
+        for slug in slugs:
+            niche_id = db.scalar(select(Niche.id).where(Niche.slug == slug))
+            if niche_id is None:
+                report.brand_niches["skipped"] += 1
+            elif db.get(BrandNiche, (brand.id, niche_id)) is not None:
+                report.brand_niches["unchanged"] += 1
+            else:
+                db.add(BrandNiche(brand_id=brand.id, niche_id=niche_id, assignment_method="seed"))
+                db.flush()
+                report.brand_niches["created"] += 1
+
+
 def run_seed(db: Session) -> SeedReport:
     report = SeedReport()
     try:
@@ -107,6 +157,9 @@ def run_seed(db: Session) -> SeedReport:
             report.brands[_seed_brand(db, b)] += 1
         for s in SEED_SOURCES:
             report.sources[_seed_source(db, s)] += 1
+        for n in SEED_NICHES:
+            report.niches[_seed_niche(db, n)] += 1
+        _seed_brand_niches(db, report)
         db.commit()
     except Exception:
         db.rollback()

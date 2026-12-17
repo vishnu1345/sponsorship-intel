@@ -4,7 +4,7 @@ Foundation for the Sponsorship Intel SaaS: a **Next.js (App Router, TypeScript)*
 a **FastAPI (Python 3.12)** backend and **PostgreSQL 17 + pgvector**, all run locally with
 Docker Compose. Only free, open-source tooling is used.
 
-> Status: Phase 7. Email/password auth (Argon2id, JWT in HttpOnly cookies, CSRF protection),
+> Status: Phase 8. Email/password auth (Argon2id, JWT in HttpOnly cookies, CSRF protection),
 > per-user tenant isolation, and **creator onboarding** (profile, categories, terms acceptance).
 > Instagram details are **self-reported and unverified**: there is no Instagram integration yet (the Basic
 > Display API is discontinued; a future phase will use Meta's official APIs for Business/Creator accounts).
@@ -26,6 +26,11 @@ Docker Compose. Only free, open-source tooling is used.
 > hard budgets, and may store **one** evidence-backed discovery candidate for **human review**, or finish without one.
 > Evidence is verified against what the tools actually returned; brands are never created automatically; nothing is
 > published to creators. No paid APIs, no scheduling, no matching or outreach.
+> Phase 8 adds a **hierarchical niche taxonomy** (curated brand↔niche links, never auto-assigned), **versioned
+> multilingual embeddings** (`paraphrase-multilingual-MiniLM-L12-v2`, 384-d, explicit active version, controlled
+> backfill → calibrate → activate → rollback), brand and niche embeddings, partial **HNSW** indexes, and
+> `GET /search`: separate ranked lists of articles, brands and niches in `keyword`, `semantic` or `hybrid`
+> (reciprocal rank fusion) mode. Keyword search works without the model. No personalized matching.
 
 ## Quick start
 
@@ -48,6 +53,9 @@ python3 scripts/e2e_auth.py   # optional: end-to-end auth checks through the Nex
 docker compose --profile llm up -d ollama && docker compose exec ollama ollama pull qwen3:1.7b
 docker compose --profile agent run --rm discovery-agent
 docker compose exec backend python -m app.agents.review candidates     # inspect / review results
+# Embedding versions (Phase 8): status, coverage, multilingual backfill (~470 MB download once)
+docker compose exec backend python -m app.embeddings versions
+docker compose exec article-processor python -m app.embeddings backfill --version multilingual-minilm-l12-v2
 ```
 
 Open http://localhost:3000 — the page shows `Backend status: ok`. Then **Sign up** → **Log in** →
@@ -64,6 +72,9 @@ docker compose exec article-processor env RUN_MODEL_TESTS=1 pytest -v tests/test
                                                  # opt-in: real local models on synthetic fixtures
 docker compose --profile agent run --rm -e RUN_LLM_TESTS=1 discovery-agent pytest -v tests/test_agent_llm.py
                                                  # opt-in: real local LLM (needs the ollama service + model)
+docker compose exec article-processor env RUN_MODEL_TESTS=1 pytest -s tests/test_search_eval_models.py
+                                                 # opt-in: labelled relevance evaluation, both embedding models
+docker compose exec backend env RUN_BENCHMARKS=1 pytest -s tests/test_search_benchmark.py   # opt-in: HNSW vs exact
 cd frontend && npm run typecheck && npm run lint && npm test && npm run build   # npm test = Vitest
 cd frontend && npx playwright install chromium && npm run test:e2e              # browser flow (stack running)
 set -a; . ./.env; set +a; python3 scripts/e2e_registry.py   # registry checks (after the seed)
@@ -128,6 +139,21 @@ docker compose exec backend python -m app.agents.review decide <id> accept|rejec
 
 Candidates are unverified research output (`pending_review`); `sponsorship_confirmed` can only be set by a human
 reviewer. See CLAUDE.md "Phase 7" for the tools, budgets, validation rules, schema and limits.
+
+### Search (Phase 8)
+
+```bash
+# creators (cookie, through the proxy) and admins (key, backend port) may search shared platform data
+curl -s -b jar.txt "http://localhost:3000/api/search?q=organic%20skincare"                      # hybrid, 5 per type
+curl -s -b jar.txt "http://localhost:3000/api/search?q=Mamaearth&type=brands&mode=keyword"
+curl -s -b jar.txt "http://localhost:3000/api/search?q=मोबाइल%20गेमिंग&type=niches&mode=semantic"
+curl -s -b jar.txt "http://localhost:3000/api/search?q=gaming&type=articles&industry=consumer_electronics&published_after=2026-12-01"
+```
+
+The response has separate `articles`, `brands` and `niches` arrays (never one mixed ranking) plus the mode actually
+used, the embedding version and scores. Cosine similarity is a ranking signal, **not a probability** of relevance
+or sponsorship intent. If the query-embedding service is down, hybrid search degrades to keyword search
+(`semantic_available: false`); `mode=semantic` answers 503. See CLAUDE.md "Phase 8".
 
 ### Admin API example
 

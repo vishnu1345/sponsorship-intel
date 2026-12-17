@@ -21,20 +21,32 @@ from app.db import normalize_database_url
 EXIT = {"completed": 0, "no_finding": 0, "budget_exhausted": 2, "failed": 1}
 
 
+def build_query_embedder(settings: AgentSettings):
+    """Query embeddings come from the article-processor's internal endpoint; without it, search tools
+    fall back to keyword search (reported in their results)."""
+    if not settings.query_embedding_url:
+        return None
+    from app.embeddings.client import HttpQueryEmbedder
+
+    return HttpQueryEmbedder(settings.query_embedding_url, timeout=settings.query_embedding_timeout_seconds)
+
+
 def build_agent(settings: AgentSettings):
     from app.agents.llm import build_provider
     from app.agents.llm.mock import DemandProbePolicy
     from app.agents.orchestrator import DiscoveryAgent
     from app.agents.search import build_search_provider
-    from app.processing.config import ProcessingSettings
+    from app.embeddings.versions import get_active
 
-    processing = ProcessingSettings(database_url=settings.database_url)
     provider = DemandProbePolicy() if settings.llm_provider == "mock" else build_provider(settings)
     engine = create_engine(normalize_database_url(settings.database_url), pool_pre_ping=True, hide_parameters=True)
     sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    with sessions() as s:
+        active = get_active(s)
     agent = DiscoveryAgent(sessions, settings, provider, build_search_provider(settings),
-                           embedding_model=processing.embedding_model,
-                           embedding_revision=processing.embedding_model_revision)
+                           embedding_model=active.model_name if active else "none",
+                           embedding_revision=active.model_revision if active else "none",
+                           query_embedder=build_query_embedder(settings))
     return agent, engine
 
 
@@ -71,9 +83,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"not started: {exc}", file=sys.stderr)
         return 75
     finally:
-        close = getattr(agent.provider, "close", None)
-        if close:
-            close()
+        for resource in (agent.provider, agent.query_embedder):
+            close = getattr(resource, "close", None)
+            if close:
+                close()
         engine.dispose()
     print_report(report)
     return EXIT.get(report.status, 1)

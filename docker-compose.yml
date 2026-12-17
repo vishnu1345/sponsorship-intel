@@ -56,6 +56,11 @@ services:
       # Temporary internal admin key (X-Admin-API-Key). Backend only: never passed to the
       # frontend. Empty/unset disables the admin API (503). See CLAUDE.md > Admin API key.
       ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      # Search (Phase 8): query vectors from the article-processor (internal); without it search is keyword-only.
+      QUERY_EMBEDDING_URL: ${QUERY_EMBEDDING_URL:-http://article-processor:8001}
+      SEARCH_RATE_LIMIT_MAX: ${SEARCH_RATE_LIMIT_MAX:-60}
+      SEARCH_RATE_LIMIT_WINDOW_SECONDS: ${SEARCH_RATE_LIMIT_WINDOW_SECONDS:-60}
+      SEARCH_HNSW_EF_SEARCH: ${SEARCH_HNSW_EF_SEARCH:-64}
     ports:
       - "127.0.0.1:${BACKEND_HOST_PORT:-8000}:8000"
     depends_on:
@@ -118,8 +123,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # Set to 1 after the first start has cached the weights to forbid any Hub access.
       HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
-      EMBEDDING_MODEL_REVISION: ${EMBEDDING_MODEL_REVISION:-1110a243fdf4706b3f48f1d95db1a4f5529b4d41}
+      # The embedding model is the ACTIVE row of embedding_versions (python -m app.embeddings versions).
       EMBEDDING_BATCH_SIZE: ${EMBEDDING_BATCH_SIZE:-32}
       EMBEDDING_DEVICE: ${EMBEDDING_DEVICE:-cpu}
       SPACY_MODEL: ${SPACY_MODEL:-en_core_web_sm}
@@ -129,10 +133,13 @@ services:
       PROCESSING_RETRY_BACKOFF_SECONDS: ${PROCESSING_RETRY_BACKOFF_SECONDS:-300}
       PROCESSING_STALE_AFTER_SECONDS: ${PROCESSING_STALE_AFTER_SECONDS:-1800}
       DUPLICATE_WINDOW_HOURS: ${DUPLICATE_WINDOW_HOURS:-72}
-      DUPLICATE_SIMILARITY_THRESHOLD: ${DUPLICATE_SIMILARITY_THRESHOLD:-0.95}
+      # Duplicate/event similarity thresholds belong to the active embedding version (calibrated per model).
+      # DUPLICATE_SIMILARITY_THRESHOLD / EVENT_SIMILARITY_THRESHOLD exist only as emergency overrides (unset here).
       DUPLICATE_MIN_TITLE_WORDS: ${DUPLICATE_MIN_TITLE_WORDS:-4}
       EVENT_WINDOW_HOURS: ${EVENT_WINDOW_HOURS:-72}
-      EVENT_SIMILARITY_THRESHOLD: ${EVENT_SIMILARITY_THRESHOLD:-0.75}
+      # Query-embedding endpoint for search (internal network only; no published port). 0 disables it.
+      QUERY_EMBEDDING_PORT: ${QUERY_EMBEDDING_PORT:-8001}
+      QUERY_EMBEDDING_CONCURRENCY: ${QUERY_EMBEDDING_CONCURRENCY:-2}
     volumes:
       - model-cache:/models
     depends_on:
@@ -182,6 +189,7 @@ services:
       RUN_MIGRATIONS: "false"
       LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      QUERY_EMBEDDING_URL: ${QUERY_EMBEDDING_URL:-http://article-processor:8001}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:1.7b}
       OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-8192}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-120}
@@ -198,8 +206,7 @@ services:
       AGENT_MAX_TOOL_RESULT_CHARS: ${AGENT_MAX_TOOL_RESULT_CHARS:-4000}
       AGENT_DEMAND_MIN_COUNT: ${AGENT_DEMAND_MIN_COUNT:-3}
       AGENT_RESPECT_ROBOTS_TXT: ${AGENT_RESPECT_ROBOTS_TXT:-true}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
-      EMBEDDING_MODEL_REVISION: ${EMBEDDING_MODEL_REVISION:-1110a243fdf4706b3f48f1d95db1a4f5529b4d41}
+      # The embedding model is the ACTIVE row of embedding_versions (python -m app.embeddings versions).
     depends_on:
       postgres:
         condition: service_healthy

@@ -105,3 +105,113 @@ SEED_SOURCES: Final[list[SeedSource]] = [
         "industries": ["entertainment"],
     },
 ]
+
+
+# --- Phase 8: niche taxonomy ------------------------------------------------------------------
+# Fine-grained niches (hierarchical). NOT creator content categories (app/taxonomy.py), NOT brand
+# industries or business models (brand_taxonomy_terms: e.g. D2C is a business model, never a niche),
+# and NOT seasonal/cultural contexts: Diwali, Holi or regional festivals are time-bound contexts that
+# search handles through query words, never permanent niches. Descriptions and keywords were written for
+# this taxonomy. A few Hindi keywords are included where they are common search terms.
+
+class SeedNiche(TypedDict):
+    slug: str
+    name: str
+    parent: str | None
+    description: str
+    keywords: list[str]
+
+
+SEED_NICHES: Final[list[SeedNiche]] = [
+    {"slug": "beauty-personal-care", "name": "Beauty and Personal Care", "parent": None,
+     "description": "Products and content about skin, hair, cosmetics, grooming and personal hygiene.",
+     "keywords": ["beauty", "personal care", "grooming", "cosmetics", "सौंदर्य"]},
+    {"slug": "skincare", "name": "Skincare", "parent": "beauty-personal-care",
+     "description": "Face and body skin care routines and products such as cleansers, serums, moisturisers and sunscreen.",
+     "keywords": ["skin care", "serum", "moisturiser", "sunscreen", "face wash", "त्वचा की देखभाल"]},
+    {"slug": "organic-skincare", "name": "Organic Skincare", "parent": "skincare",
+     "description": "Skincare made with organic, natural or plant-based ingredients and marketed as free of harsh chemicals.",
+     "keywords": ["organic", "natural skincare", "toxin-free", "plant-based skincare", "ayurvedic skincare", "clean beauty"]},
+    {"slug": "acne-care", "name": "Acne Care", "parent": "skincare",
+     "description": "Treatments and routines for acne, pimples, breakouts and oily skin.",
+     "keywords": ["acne", "pimples", "breakouts", "salicylic acid", "oily skin"]},
+    {"slug": "luxury-skincare", "name": "Luxury Skincare", "parent": "skincare",
+     "description": "Premium and prestige skincare products and brands.",
+     "keywords": ["luxury skincare", "premium skincare", "prestige beauty"]},
+    {"slug": "haircare", "name": "Haircare", "parent": "beauty-personal-care",
+     "description": "Shampoos, conditioners, hair oils, treatments and hair styling.",
+     "keywords": ["hair care", "shampoo", "hair oil", "conditioner", "hair fall", "बालों की देखभाल"]},
+    {"slug": "makeup", "name": "Makeup", "parent": "beauty-personal-care",
+     "description": "Colour cosmetics such as foundation, lipstick, eyeliner and makeup tutorials.",
+     "keywords": ["makeup", "lipstick", "foundation", "eyeliner", "cosmetics", "मेकअप"]},
+    {"slug": "technology", "name": "Technology", "parent": None,
+     "description": "Consumer technology, gadgets, software and gaming.",
+     "keywords": ["tech", "gadgets", "technology", "तकनीक"]},
+    {"slug": "consumer-electronics", "name": "Consumer Electronics", "parent": "technology",
+     "description": "Smartphones, laptops, televisions, audio devices, wearables and other personal electronics.",
+     "keywords": ["electronics", "smartphone", "laptop", "gadget review", "unboxing"]},
+    {"slug": "audio-wearables", "name": "Audio and Wearables", "parent": "consumer-electronics",
+     "description": "Earphones, wireless headphones, speakers, smartwatches and fitness bands.",
+     "keywords": ["earbuds", "wireless headphones", "TWS", "speakers", "smartwatch", "हेडफोन"]},
+    {"slug": "gaming", "name": "Gaming", "parent": "technology",
+     "description": "Video games, esports, game streaming and gaming culture.",
+     "keywords": ["gaming", "esports", "gamer", "game streaming", "गेमिंग"]},
+    {"slug": "mobile-gaming", "name": "Mobile Gaming", "parent": "gaming",
+     "description": "Games played on smartphones and tablets, including mobile esports titles.",
+     "keywords": ["mobile games", "BGMI", "smartphone gaming", "mobile esports"]},
+    {"slug": "pc-gaming", "name": "PC Gaming", "parent": "gaming",
+     "description": "Games played on personal computers, gaming PCs and builds.",
+     "keywords": ["PC games", "gaming PC", "Steam", "PC build"]},
+    {"slug": "gaming-accessories", "name": "Gaming Accessories", "parent": "gaming",
+     "description": "Controllers, gaming headsets, keyboards, mice and other gaming peripherals.",
+     "keywords": ["gaming headset", "controller", "gaming mouse", "mechanical keyboard", "peripherals"]},
+    {"slug": "fitness-wellness", "name": "Fitness and Wellness", "parent": None,
+     "description": "Exercise, physical fitness, nutrition and overall wellbeing.",
+     "keywords": ["fitness", "wellness", "workout", "health", "फिटनेस"]},
+    {"slug": "nutrition", "name": "Nutrition", "parent": "fitness-wellness",
+     "description": "Diet, healthy eating and nutritional guidance.",
+     "keywords": ["nutrition", "diet", "healthy eating", "protein", "पोषण"]},
+    {"slug": "sports-supplements", "name": "Sports Supplements", "parent": "fitness-wellness",
+     "description": "Protein powders, pre-workouts, creatine and other supplements for training.",
+     "keywords": ["whey protein", "supplements", "creatine", "pre-workout"]},
+    {"slug": "home-fitness", "name": "Home Fitness", "parent": "fitness-wellness",
+     "description": "Workouts and equipment for exercising at home.",
+     "keywords": ["home workout", "yoga at home", "dumbbells", "home gym"]},
+    {"slug": "fashion", "name": "Fashion", "parent": None,
+     "description": "Clothing, footwear, accessories and style.",
+     "keywords": ["fashion", "style", "apparel", "clothing", "फैशन"]},
+    {"slug": "streetwear", "name": "Streetwear", "parent": "fashion",
+     "description": "Casual urban fashion such as sneakers, hoodies and graphic tees.",
+     "keywords": ["streetwear", "sneakers", "hoodies", "urban fashion"]},
+    {"slug": "sustainable-fashion", "name": "Sustainable Fashion", "parent": "fashion",
+     "description": "Clothing made or sold with lower environmental impact: organic fabrics, recycling, thrift and slow fashion.",
+     "keywords": ["sustainable fashion", "eco-friendly clothing", "slow fashion", "thrift", "upcycled"]},
+    {"slug": "lingerie-innerwear", "name": "Lingerie and Innerwear", "parent": "fashion",
+     "description": "Lingerie, innerwear, sleepwear and loungewear.",
+     "keywords": ["lingerie", "innerwear", "bras", "loungewear", "sleepwear"]},
+    {"slug": "food-beverage", "name": "Food and Beverage", "parent": None,
+     "description": "Food, drinks, recipes and eating out.",
+     "keywords": ["food", "beverages", "recipes", "snacks", "खाना"]},
+    {"slug": "healthy-snacks", "name": "Healthy Snacks", "parent": "food-beverage",
+     "description": "Snacks positioned as healthier: high protein, low sugar, baked, millet-based.",
+     "keywords": ["healthy snacks", "protein bars", "millet snacks", "low sugar"]},
+    {"slug": "plant-based-food", "name": "Plant-Based Food", "parent": "food-beverage",
+     "description": "Vegan and plant-based food and dairy or meat alternatives.",
+     "keywords": ["plant-based", "vegan", "plant protein", "dairy-free", "mock meat"]},
+    {"slug": "finance", "name": "Finance", "parent": None,
+     "description": "Money, banking, investing and financial products.",
+     "keywords": ["finance", "money", "banking", "fintech", "वित्त"]},
+    {"slug": "personal-finance", "name": "Personal Finance", "parent": "finance",
+     "description": "Budgeting, saving, credit cards, loans, insurance and tax planning for individuals.",
+     "keywords": ["personal finance", "budgeting", "savings", "credit card", "tax saving"]},
+    {"slug": "investing", "name": "Investing", "parent": "finance",
+     "description": "Stocks, mutual funds, SIPs and other investments.",
+     "keywords": ["investing", "stock market", "mutual funds", "SIP", "निवेश"]},
+]
+
+# Curated brand -> niche assignments for the seed brands, from their registry descriptions above.
+SEED_BRAND_NICHES: Final[dict[str, list[str]]] = {
+    "Mamaearth": ["skincare", "haircare"],
+    "boAt": ["audio-wearables"],
+    "Zivame": ["lingerie-innerwear"],
+}

@@ -44,6 +44,9 @@ class AgentSettings(BaseSettings):
     # Web access (fetch_webpage); reuses the crawler's SSRF-pinned fetcher
     agent_user_agent: str = Field(default=DEFAULT_AGENT_USER_AGENT, min_length=8, max_length=256)
     agent_webpage_max_bytes: int = Field(default=2_000_000, ge=10_000, le=10_000_000)
+    # Search (Phase 8): query embeddings from the article-processor's internal endpoint; empty -> keyword only
+    query_embedding_url: str = Field(default="http://article-processor:8001", max_length=200)
+    query_embedding_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
     agent_respect_robots_txt: bool = True
 
     # Privacy: categories with fewer creators than this are reported as "<k", never exact

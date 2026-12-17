@@ -113,8 +113,10 @@ class DiscoveryAgent:
                  now: Callable[[], datetime] = lambda: datetime.now(UTC),
                  monotonic: Callable[[], float] = time.monotonic,
                  fetcher_factory: Callable[[], Any] | None = None,
-                 crawler_factory: Callable[[], Any] | None = None) -> None:
+                 crawler_factory: Callable[[], Any] | None = None,
+                 query_embedder: Any = None) -> None:
         self.sessions = session_factory
+        self.query_embedder = query_embedder  # app.embeddings.client.QueryEmbedder | None (keyword search only)
         self.settings = settings
         self.provider = provider
         self.search_provider = search_provider
@@ -162,7 +164,7 @@ class DiscoveryAgent:
         self.ctx = ToolContext(self.sessions, st, self.ledger, self.search_provider, self.run_id,
                                self.embedding_model, self.embedding_revision, now=self.now,
                                fetcher_factory=self.fetcher_factory, crawler_factory=self.crawler_factory,
-                               submitter=submit_candidate)
+                               submitter=submit_candidate, query_embedder=self.query_embedder)
         self.candidate_id: str | None = None
         self.specs = tool_specs()
         self.system = SYSTEM_PROMPT.format(objective=OBJECTIVE)

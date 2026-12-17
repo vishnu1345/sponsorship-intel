@@ -135,6 +135,20 @@ def main() -> None:
     check("disabled brand hidden from creators -> 404", s == 404, d)
     s, d, _ = admin("GET", f"/brands/{bid}")
     check("disabled brand still exists for admins", s == 200, d)
+
+    # Phase 8: search (keyword mode needs no model, so this also works in CI) and the niche taxonomy.
+    s, d, _ = request(FRONTEND_PORT, "GET", "/api/search?q=Mamaearth&mode=keyword&type=brands", cookies=cookies)
+    check("creator GET /search exact brand name -> Mamaearth first",
+          s == 200 and d["brands"] and d["brands"][0]["name"] == "Mamaearth" and d["brands"][0]["scores"]["exact_match"], d)
+    s, d, _ = request(FRONTEND_PORT, "GET", "/api/search?q=mobile%20gaming&mode=keyword&type=niches", cookies=cookies)
+    check("creator GET /search niches -> mobile-gaming with parent",
+          s == 200 and d["niches"][0]["slug"] == "mobile-gaming" and d["niches"][0]["parent"]["slug"] == "gaming", d)
+    s, d, _ = request(FRONTEND_PORT, "GET", "/api/search?q=x&limit=500", cookies=cookies)
+    check("creator GET /search limit above maximum -> 422", s == 422, d)
+    s, d, _ = request(FRONTEND_PORT, "GET", "/api/search?q=skincare")
+    check("anonymous GET /search -> 401", s == 401, d)
+    s, d, _ = request(FRONTEND_PORT, "GET", "/api/niches", cookies=cookies)
+    check("creator GET /niches lists the seeded taxonomy", s == 200 and len(d["items"]) >= 28, d)
     print("All registry end-to-end checks passed.")
 
 

@@ -97,6 +97,7 @@ def test_cli_mock_policy_runs_and_finishes_without_finding(monkeypatch, capsys):
     add_creator(["beauty"])
     monkeypatch.setenv("LLM_PROVIDER", "mock")
     monkeypatch.setenv("SEARCH_PROVIDER", "disabled")
+    monkeypatch.setenv("QUERY_EMBEDDING_URL", "")  # tests never call the live article-processor
     assert discovery_agent.main(["--once"]) == 0
     out = capsys.readouterr().out
     assert "no_finding" in out and "get_creator_demand" in out and "search_articles" in out

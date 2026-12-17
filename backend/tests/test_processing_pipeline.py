@@ -14,6 +14,7 @@ from app.processing import service as service_module
 from app.processing.embeddings import build_input
 from app.processing.service import ClaimLost
 from tests.processing_helpers import (
+    register_version,
     BASE_TIME,
     FailingEmbeddingProvider,
     HashingEmbeddingProvider,
@@ -171,6 +172,7 @@ def test_embeddings_from_different_models_are_never_compared():
     class OtherModel(HashingEmbeddingProvider):
         model_revision = "test-rev-2"
 
+    register_version("test-other", OtherModel.model_name, OtherModel.model_revision, active=True)
     add_article(src, *LAUNCH_A, hours=1)
     make_processor(embedder=OtherModel()).run_cycle()
     assert links() == []

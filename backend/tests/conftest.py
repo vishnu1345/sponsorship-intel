@@ -72,10 +72,22 @@ def _clean_state() -> Iterator[None]:
             "TRUNCATE creator_profiles, notes, users, brand_aliases, brand_classifications, brands, "
             "source_industries, articles, crawl_runs, source_crawl_state, sources, article_embeddings, "
             "article_duplicate_links, article_entities, article_brands, events, event_articles, "
-            "discovery_evidence, discovery_candidates, agent_tool_calls, agent_runs "
+            "discovery_evidence, discovery_candidates, agent_tool_calls, agent_runs, "
+            "brand_niches, niches, brand_embeddings, niche_embeddings "
             "RESTART IDENTITY CASCADE"
         ))
         # brand_taxonomy_terms is migration-managed reference data: never truncated.
+        # embedding_versions: back to the migration's rows, plus the deterministic test version (the hashing
+        # embedder of tests/processing_helpers.py) as the ACTIVE one, so tests never need a real model.
+        conn.execute(text("DELETE FROM embedding_versions WHERE id NOT IN (1, 2)"))
+        conn.execute(text("UPDATE embedding_versions SET status = 'retired', retired_at = now() WHERE id = 1"))
+        conn.execute(text("UPDATE embedding_versions SET status = 'candidate', activated_at = NULL, retired_at = NULL, "
+                          "duplicate_similarity_threshold = NULL, event_similarity_threshold = NULL WHERE id = 2"))
+        conn.execute(text(
+            "INSERT INTO embedding_versions (id, key, model_name, model_revision, dimensions, status, "
+            "duplicate_similarity_threshold, event_similarity_threshold, activated_at, notes) "
+            "VALUES (50, 'test-hashing', 'test/hashing-bow', 'test-rev-1', 384, 'active', 0.95, 0.75, now(), "
+            "'deterministic test double')"))
     limiter.reset()
     yield
 
@@ -83,7 +95,9 @@ def _clean_state() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _no_external_network(monkeypatch) -> Iterator[None]:
     """Tests must never reach the internet: Python-level socket connects to public addresses
-    fail loudly. (The database driver, libpq, uses its own sockets and is unaffected.)"""
+    fail loudly. (The database driver, libpq, uses its own sockets and is unaffected.)
+    Nor the live article-processor: query embeddings in tests come from in-process test doubles."""
+    monkeypatch.setenv("QUERY_EMBEDDING_URL", "")
     import ipaddress
     import socket
 

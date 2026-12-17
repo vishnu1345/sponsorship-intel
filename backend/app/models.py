@@ -196,6 +196,10 @@ source_industries = Table(
 )
 
 
+# 'simple' (no stemming, no stop words): brand names and descriptions are often non-English or proper nouns.
+BRAND_FTS = "to_tsvector('simple'::regconfig, (name || ' '::text) || COALESCE(description, ''::text))"
+
+
 class Brand(TimestampMixin, Base):
     """A brand. Neither name nor domain alone is unique (parent companies, shared domains).
 
@@ -214,6 +218,7 @@ class Brand(TimestampMixin, Base):
         Index("ix_brands_normalized_name_trgm", "normalized_name",
               postgresql_using="gin", postgresql_ops={"normalized_name": "gin_trgm_ops"}),
         Index("ix_brands_canonical_domain", "canonical_domain"),
+        Index("ix_brands_fts", text(BRAND_FTS), postgresql_using="gin"),
         Index("uq_brands_identity", "normalized_name", text("COALESCE(canonical_domain, '')"), unique=True),
     )
 
@@ -417,6 +422,10 @@ class CrawlRun(Base):
 # =============================================================================================
 
 EMBEDDING_DIMENSIONS = 384
+# Phase 8: the embedding version whose vectors get an HNSW index (see EmbeddingVersion). Versions are
+# registered rows; a new version that should be indexed needs a migration adding its partial index.
+HNSW_VERSION_ID = 2
+HNSW_PARAMS = {"m": 16, "ef_construction": 64}
 DUPLICATE_MATCH_TYPES = ("exact_content", "exact_title", "semantic_candidate")
 ENTITY_TYPES = ("organization", "product", "brand")
 ENTITY_SOURCE_FIELDS = ("title", "summary")
@@ -436,6 +445,12 @@ class ArticleEmbedding(Base):
         CheckConstraint(f"dimensions = {EMBEDDING_DIMENSIONS}", name="ck_article_embeddings_dimensions"),
         CheckConstraint("input_hash ~ '^[0-9a-f]{64}$'", name="ck_article_embeddings_input_hash_format"),
         Index("ix_article_embeddings_model", "model_name", "model_revision"),
+        Index("ix_article_embeddings_version", "embedding_version_id"),
+        # Approximate (HNSW) index for the multilingual version only: a partial index per vector space,
+        # so the graph never mixes vectors of different models. Other versions are searched exactly.
+        Index(f"ix_article_embeddings_hnsw_v{HNSW_VERSION_ID}", "embedding", postgresql_using="hnsw",
+              postgresql_with=HNSW_PARAMS, postgresql_ops={"embedding": "vector_cosine_ops"},
+              postgresql_where=text(f"embedding_version_id = {HNSW_VERSION_ID}")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -448,6 +463,11 @@ class ArticleEmbedding(Base):
     dimensions: Mapped[int] = mapped_column(Integer, nullable=False)
     embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIMENSIONS), nullable=False)
     input_hash: Mapped[str] = mapped_column(Text, nullable=False)  # sha256(model, revision, exact input text)
+    embedding_version_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("embedding_versions.id", ondelete="RESTRICT", name="fk_article_embeddings_version"),
+        nullable=False,
+    )
+    pipeline_version: Mapped[str] = mapped_column(Text, nullable=False)  # input construction version
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
@@ -783,3 +803,159 @@ class DiscoveryEvidence(Base):
     excerpt: Mapped[str | None] = mapped_column(Text)
     supports_claim: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+# =============================================================================================
+# Phase 8: niche taxonomy, embedding versions, brand/niche embeddings. Shared platform data.
+# =============================================================================================
+
+EMBEDDING_VERSION_STATUSES = ("candidate", "active", "retired")
+BRAND_NICHE_METHODS = ("manual", "seed")
+NICHE_SLUG_PATTERN = r"^[a-z0-9]+(-[a-z0-9]+)*$"
+
+
+class EmbeddingVersion(Base):
+    """One vector space: (model, revision). Exactly one version is `active`: it is the space the
+    processor writes duplicate/event decisions in and the space search queries are compared with.
+    `candidate` versions are being backfilled and validated; `retired` ones keep their vectors for
+    rollback until purged. Thresholds are per version (calibrated for that model), required to activate."""
+
+    __tablename__ = "embedding_versions"
+    __table_args__ = (
+        UniqueConstraint("key", name="uq_embedding_versions_key"),
+        UniqueConstraint("model_name", "model_revision", name="uq_embedding_versions_model"),
+        CheckConstraint("key ~ '^[a-z0-9][a-z0-9._-]{1,62}$'", name="ck_embedding_versions_key_format"),
+        CheckConstraint(_in_list("status", EMBEDDING_VERSION_STATUSES), name="ck_embedding_versions_status"),
+        CheckConstraint(f"dimensions = {EMBEDDING_DIMENSIONS}", name="ck_embedding_versions_dimensions"),
+        CheckConstraint("duplicate_similarity_threshold IS NULL OR "
+                        "(duplicate_similarity_threshold > 0 AND duplicate_similarity_threshold <= 1)",
+                        name="ck_embedding_versions_duplicate_threshold"),
+        CheckConstraint("event_similarity_threshold IS NULL OR "
+                        "(event_similarity_threshold > 0 AND event_similarity_threshold <= 1)",
+                        name="ck_embedding_versions_event_threshold"),
+        CheckConstraint("status <> 'active' OR (duplicate_similarity_threshold IS NOT NULL "
+                        "AND event_similarity_threshold IS NOT NULL AND activated_at IS NOT NULL)",
+                        name="ck_embedding_versions_active_ready"),
+        Index("uq_embedding_versions_one_active", "status", unique=True, postgresql_where=text("status = 'active'")),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(Text, nullable=False)
+    model_name: Mapped[str] = mapped_column(Text, nullable=False)
+    model_revision: Mapped[str] = mapped_column(Text, nullable=False)
+    dimensions: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="candidate")
+    duplicate_similarity_threshold: Mapped[float | None] = mapped_column(Float)
+    event_similarity_threshold: Mapped[float | None] = mapped_column(Float)
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Niche(TimestampMixin, Base):
+    """Fine-grained, hierarchical content/market niche (e.g. Beauty > Skincare > Organic Skincare).
+    Distinct from creator content categories (app/taxonomy.py), brand industries and business models
+    (brand_taxonomy_terms) and seasonal contexts (not stored as niches). Cycles are refused by the
+    trigger `trg_niches_no_cycle` (migration 0007) and by app.niches."""
+
+    __tablename__ = "niches"
+    __table_args__ = (
+        UniqueConstraint("slug", name="uq_niches_slug"),
+        CheckConstraint("char_length(name) BETWEEN 1 AND 100", name="ck_niches_name_length"),
+        CheckConstraint(f"slug ~ '{NICHE_SLUG_PATTERN}' AND char_length(slug) <= 80", name="ck_niches_slug_format"),
+        CheckConstraint("parent_id IS NULL OR parent_id <> id", name="ck_niches_not_own_parent"),
+        CheckConstraint("description IS NULL OR char_length(description) <= 1000", name="ck_niches_description_length"),
+        CheckConstraint("cardinality(keywords) <= 30", name="ck_niches_keywords_count"),
+        Index("ix_niches_parent_id", "parent_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    slug: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("niches.id", ondelete="RESTRICT", name="fk_niches_parent_id_niches"),
+    )
+    keywords: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default="{}")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+
+
+class BrandNiche(Base):
+    """Curated brand <-> niche association (manual or seed). Never created from embedding similarity."""
+
+    __tablename__ = "brand_niches"
+    __table_args__ = (
+        PrimaryKeyConstraint("brand_id", "niche_id", name="pk_brand_niches"),
+        CheckConstraint(_in_list("assignment_method", BRAND_NICHE_METHODS), name="ck_brand_niches_method"),
+        Index("ix_brand_niches_niche_id", "niche_id"),
+    )
+
+    brand_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("brands.id", ondelete="CASCADE", name="fk_brand_niches_brand_id_brands"),
+        nullable=False,
+    )
+    niche_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("niches.id", ondelete="RESTRICT", name="fk_brand_niches_niche_id_niches"),
+        nullable=False,
+    )
+    assignment_method: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+def _entity_embedding_args(table: str, owner: str, hnsw: bool) -> tuple:
+    args = [
+        UniqueConstraint(f"{owner}_id", "embedding_version_id", name=f"uq_{table}_{owner}_version"),
+        CheckConstraint(f"dimensions = {EMBEDDING_DIMENSIONS}", name=f"ck_{table}_dimensions"),
+        CheckConstraint("input_hash ~ '^[0-9a-f]{64}$'", name=f"ck_{table}_input_hash_format"),
+        Index(f"ix_{table}_version", "embedding_version_id"),
+    ]
+    if hnsw:
+        args.append(Index(f"ix_{table}_hnsw_v{HNSW_VERSION_ID}", "embedding", postgresql_using="hnsw",
+                          postgresql_with=HNSW_PARAMS, postgresql_ops={"embedding": "vector_cosine_ops"},
+                          postgresql_where=text(f"embedding_version_id = {HNSW_VERSION_ID}")))
+    return tuple(args)
+
+
+class _EntityEmbeddingMixin:
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    model_name: Mapped[str] = mapped_column(Text, nullable=False)
+    model_revision: Mapped[str] = mapped_column(Text, nullable=False)
+    dimensions: Mapped[int] = mapped_column(Integer, nullable=False)
+    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIMENSIONS), nullable=False)
+    input_text: Mapped[str] = mapped_column(Text, nullable=False)  # exactly what was embedded (before model truncation)
+    input_hash: Mapped[str] = mapped_column(Text, nullable=False)  # sha256(model, revision, input_text)
+    truncated: Mapped[bool] = mapped_column(Boolean, nullable=False)  # input longer than the model's limit
+    pipeline_version: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class BrandEmbedding(_EntityEmbeddingMixin, Base):
+    __tablename__ = "brand_embeddings"
+    __table_args__ = _entity_embedding_args("brand_embeddings", "brand", hnsw=True)
+
+    brand_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("brands.id", ondelete="CASCADE", name="fk_brand_embeddings_brand_id_brands"),
+        nullable=False,
+    )
+    embedding_version_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("embedding_versions.id", ondelete="RESTRICT", name="fk_brand_embeddings_version"),
+        nullable=False,
+    )
+
+
+class NicheEmbedding(_EntityEmbeddingMixin, Base):
+    """Exact search only: the taxonomy has tens to hundreds of rows, so a sequential scan is
+    cheaper than maintaining an approximate index."""
+
+    __tablename__ = "niche_embeddings"
+    __table_args__ = _entity_embedding_args("niche_embeddings", "niche", hnsw=False)
+
+    niche_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("niches.id", ondelete="CASCADE", name="fk_niche_embeddings_niche_id_niches"),
+        nullable=False,
+    )
+    embedding_version_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("embedding_versions.id", ondelete="RESTRICT", name="fk_niche_embeddings_version"),
+        nullable=False,
+    )

@@ -24,7 +24,8 @@ from app.models import AgentRun, ArticleEmbedding, CreatorProfile, User
 from tests.crawler_helpers import FakeResolver, crawler_settings, make_fetcher
 from tests.processing_helpers import BASE_TIME, HashingEmbeddingProvider, add_article, add_brand, fixture_source
 
-EMB_MODEL, EMB_REV = "test-hashing-embedder", "rev-1"
+EMB_MODEL, EMB_REV = "test/hashing-bow", "test-rev-1"  # the active test version (conftest)
+TEST_VERSION_ID = 50
 NOW = BASE_TIME + timedelta(days=1)
 _EMBEDDER = HashingEmbeddingProvider()
 
@@ -127,7 +128,8 @@ def embed(article_id: uuid.UUID, text: str) -> None:
     vector = _EMBEDDER.embed([text])[0]
     with get_sessionmaker()() as s:
         s.add(ArticleEmbedding(article_id=article_id, model_name=EMB_MODEL, model_revision=EMB_REV,
-                               dimensions=384, embedding=list(vector), input_hash="0" * 64))
+                               dimensions=384, embedding=list(vector), input_hash="0" * 64,
+                               embedding_version_id=TEST_VERSION_ID, pipeline_version="a1"))
         s.commit()
 
 

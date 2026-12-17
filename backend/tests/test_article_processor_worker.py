@@ -17,7 +17,7 @@ from tests.processing_helpers import (
 
 
 def fake_loader(calls):
-    def load(_settings):
+    def load(_settings, _version):
         calls.append(1)
         return HashingEmbeddingProvider(), make_extractor()
     return load
@@ -49,7 +49,7 @@ def test_max_batches_bounds_a_cycle():
 
 
 def test_model_load_failure_exits_1():
-    def broken(_settings):
+    def broken(_settings, _version):
         raise OSError("model files missing")
 
     assert article_processor.run(settings(), once=True, stop=threading.Event(), model_loader=broken) == 1
@@ -61,8 +61,8 @@ def test_scheduled_loop_processes_then_stops_on_signal_flag():
     stop, loaded = threading.Event(), threading.Event()
     calls: list[int] = []
 
-    def loader(s):
-        result = fake_loader(calls)(s)
+    def loader(s, v):
+        result = fake_loader(calls)(s, v)
         loaded.set()
         return result
 
