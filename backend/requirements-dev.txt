@@ -1,0 +1,4 @@
+# Development / test dependencies (installed in the `dev` image target and CI).
+-r requirements.txt
+pytest==9.2.0
+httpx2==2.18.1  # HTTP client required by fastapi.testclient.TestClient
