@@ -70,10 +70,34 @@ def _clean_state() -> Iterator[None]:
     with get_engine().begin() as conn:
         conn.execute(text(
             "TRUNCATE creator_profiles, notes, users, brand_aliases, brand_classifications, brands, "
-            "source_industries, sources RESTART IDENTITY CASCADE"
+            "source_industries, articles, crawl_runs, source_crawl_state, sources RESTART IDENTITY CASCADE"
         ))
         # brand_taxonomy_terms is migration-managed reference data: never truncated.
     limiter.reset()
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _no_external_network(monkeypatch) -> Iterator[None]:
+    """Tests must never reach the internet: Python-level socket connects to public addresses
+    fail loudly. (The database driver, libpq, uses its own sockets and is unaffected.)"""
+    import ipaddress
+    import socket
+
+    real_connect = socket.socket.connect
+
+    def guarded_connect(self, address):
+        host = address[0] if isinstance(address, tuple) else None
+        if host is not None:
+            try:
+                ip = ipaddress.ip_address(host.split("%", 1)[0])
+            except ValueError:
+                ip = None
+            if ip is not None and ip.is_global:
+                raise RuntimeError(f"test attempted an external network connection to {host}")
+        return real_connect(self, address)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
     yield
 
 

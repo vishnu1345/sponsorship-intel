@@ -20,7 +20,8 @@ def test_registry_tables_and_indexes_exist():
     assert "uq_sources_type_url" in uniques
     assert "uq_brand_aliases_brand_alias" in {u["name"] for u in insp.get_unique_constraints("brand_aliases")}
     with get_engine().connect() as conn:
-        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0003"
+        revision = conn.scalar(text("SELECT version_num FROM alembic_version"))
+    assert revision >= "0003"  # registry tables arrive in 0003; later migrations keep them
 
 
 def test_taxonomy_reference_data_seeded_by_migration():

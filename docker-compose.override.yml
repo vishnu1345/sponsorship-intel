@@ -12,6 +12,12 @@ services:
       - ./backend/tests:/app/tests
       - ./backend/alembic:/app/alembic
 
+  rss-worker:
+    # No auto-reload for the worker: `docker compose restart rss-worker` after code changes.
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/alembic:/app/alembic
+
   frontend:
     volumes:
       - ./frontend:/app

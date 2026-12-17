@@ -289,3 +289,100 @@ class Source(TimestampMixin, Base):
     industries: Mapped[list[BrandTaxonomyTerm]] = relationship(
         secondary=source_industries, lazy="selectin", order_by=BrandTaxonomyTerm.sort_order,
     )
+
+
+
+# =============================================================================================
+# Phase 5: RSS crawl pipeline (shared platform data; no user_id).
+# Crawl state and run history live in their own tables, separate from source configuration.
+# =============================================================================================
+
+CRAWL_RUN_STATUSES = ("running", "success", "not_modified", "partial_failure", "failed")
+
+
+class Article(Base):
+    """A normalized feed entry. Identity = normalized_url (unique). Existing rows are never
+    overwritten by later feed entries (INSERT ... ON CONFLICT DO NOTHING)."""
+
+    __tablename__ = "articles"
+    __table_args__ = (
+        UniqueConstraint("normalized_url", name="uq_articles_normalized_url"),
+        CheckConstraint("char_length(title) BETWEEN 1 AND 500", name="ck_articles_title_length"),
+        CheckConstraint("summary IS NULL OR char_length(summary) <= 4000", name="ck_articles_summary_length"),
+        CheckConstraint("char_length(url) <= 2048 AND char_length(normalized_url) <= 2048", name="ck_articles_url_length"),
+        CheckConstraint("content_hash IS NULL OR content_hash ~ '^[0-9a-f]{64}$'", name="ck_articles_content_hash_format"),
+        # source_id lookups use the leading column of this composite index (no separate source_id index).
+        Index("ix_articles_source_id_published_at", "source_id", "published_at"),
+        Index("ix_articles_published_at", "published_at"),
+        Index("ix_articles_fetched_at", "fetched_at"),
+        Index("ix_articles_content_hash", "content_hash"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    source_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("sources.id", ondelete="RESTRICT", name="fk_articles_source_id_sources"),
+        nullable=False,
+    )
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    summary: Mapped[str | None] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    normalized_url: Mapped[str] = mapped_column(Text, nullable=False)
+    external_id: Mapped[str | None] = mapped_column(Text)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    content_hash: Mapped[str | None] = mapped_column(Text)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class SourceCrawlState(Base):
+    """Per-source crawl bookkeeping (HTTP validators, health). One row per crawled source."""
+
+    __tablename__ = "source_crawl_state"
+    __table_args__ = (
+        CheckConstraint("consecutive_failures >= 0", name="ck_source_crawl_state_failures_nonneg"),
+    )
+
+    source_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("sources.id", ondelete="CASCADE", name="fk_source_crawl_state_source_id_sources"),
+        primary_key=True,
+    )
+    etag: Mapped[str | None] = mapped_column(Text)
+    last_modified: Mapped[str | None] = mapped_column(Text)  # raw HTTP-date, echoed back verbatim
+    last_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_successful_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class CrawlRun(Base):
+    """One attempt to crawl one source (history; never updated after it finishes)."""
+
+    __tablename__ = "crawl_runs"
+    __table_args__ = (
+        CheckConstraint(_in_list("status", CRAWL_RUN_STATUSES), name="ck_crawl_runs_status"),
+        CheckConstraint(
+            "entries_found >= 0 AND articles_inserted >= 0 AND duplicates_skipped >= 0 AND invalid_entries >= 0",
+            name="ck_crawl_runs_counts_nonneg",
+        ),
+        CheckConstraint("(status = 'running') = (finished_at IS NULL)", name="ck_crawl_runs_finished_when_done"),
+        Index("ix_crawl_runs_source_id_started_at", "source_id", "started_at"),
+        Index("ix_crawl_runs_started_at", "started_at"),
+        Index("ix_crawl_runs_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    source_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("sources.id", ondelete="RESTRICT", name="fk_crawl_runs_source_id_sources"),
+        nullable=False,
+    )
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="running")
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    entries_found: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    articles_inserted: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    duplicates_skipped: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    invalid_entries: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    error_message: Mapped[str | None] = mapped_column(Text)

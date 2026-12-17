@@ -4,7 +4,7 @@ Foundation for the Sponsorship Intel SaaS: a **Next.js (App Router, TypeScript)*
 a **FastAPI (Python 3.12)** backend and **PostgreSQL 17 + pgvector**, all run locally with
 Docker Compose. Only free, open-source tooling is used.
 
-> Status: Phase 4. Email/password auth (Argon2id, JWT in HttpOnly cookies, CSRF protection),
+> Status: Phase 5. Email/password auth (Argon2id, JWT in HttpOnly cookies, CSRF protection),
 > per-user tenant isolation, and **creator onboarding** (profile, categories, terms acceptance).
 > Instagram details are **self-reported and unverified**: there is no Instagram integration yet (the Basic
 > Display API is discontinued; a future phase will use Meta's official APIs for Business/Creator accounts).
@@ -12,6 +12,9 @@ Docker Compose. Only free, open-source tooling is used.
 > Phase 4 adds a shared **brand and source registry** (brands, aliases, industry / business-model taxonomy,
 > discovery sources), an idempotent seed, and a **temporary admin API key**. It is a registry only: nothing
 > crawls or fetches the registered URLs yet.
+> Phase 5 adds a deterministic **RSS crawl pipeline**: an `rss-worker` container fetches active RSS sources on a
+> schedule (SSRF-pinned HTTPS, robots.txt, conditional GET, retries with backoff) and stores normalized,
+> de-duplicated `articles` with per-run history. No AI, scraping, brand extraction or matching yet.
 
 ## Quick start
 
@@ -24,6 +27,8 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"   # paste into ADM
 docker compose up --build -d  # the backend runs `alembic upgrade head` on start
 scripts/verify-stack.sh       # bounded readiness + smoke checks
 docker compose exec backend python -m app.seed   # example brands + sources (idempotent, re-runnable)
+# The rss-worker crawls active RSS sources at start and every 30 min; to crawl now:
+docker compose exec rss-worker python -m app.workers.rss_worker --once --force
 python3 scripts/e2e_auth.py   # optional: end-to-end auth checks through the Next.js proxy
 ```
 
@@ -35,7 +40,8 @@ to the dashboard once onboarding is complete.
 ## Tests
 
 ```bash
-docker compose exec backend pytest -v            # isolated <POSTGRES_DB>_test database
+docker compose exec backend pytest -v            # isolated <POSTGRES_DB>_test database (incl. crawler tests;
+                                                 # mocked HTTP, external network blocked)
 cd frontend && npm run typecheck && npm run lint && npm test && npm run build   # npm test = Vitest
 cd frontend && npx playwright install chromium && npm run test:e2e              # browser flow (stack running)
 set -a; . ./.env; set +a; python3 scripts/e2e_registry.py   # registry checks (after the seed)
@@ -66,6 +72,15 @@ auth/cookie/CSRF design, tenant isolation rules, the creator profile schema, onb
 category taxonomy, terms tracking, the brand/source registry (schema, normalization and duplicate policy,
 taxonomy, source types, seed data, admin key, guidance for future crawlers), curl examples, security limitations
 and troubleshooting.
+
+### Crawler: what was collected
+
+```bash
+docker compose logs -f rss-worker
+docker compose exec postgres psql -U sponsorship -d sponsorship_intel -c \
+  "SELECT s.name, r.started_at, r.status, r.http_status, r.articles_inserted, r.duplicates_skipped
+   FROM crawl_runs r JOIN sources s ON s.id = r.source_id ORDER BY r.started_at DESC LIMIT 10;"
+```
 
 ### Admin API example
 
