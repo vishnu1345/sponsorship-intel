@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
-import { apiFetch, validateEmail } from "@/lib/api";
+import { apiFetch, homeFor, validateEmail, type User } from "@/lib/api";
 
 type Errors = { email?: string; password?: string; form?: string };
 
@@ -28,8 +28,9 @@ export default function LoginForm() {
 
     setSubmitting(true);
     try {
-      await apiFetch("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
-      router.replace("/dashboard");
+      const user = await apiFetch<User>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
+      router.replace(homeFor(user)); // /onboarding until the creator profile is complete
+
     } catch (err) {
       setErrors({ form: err instanceof Error ? err.message : "Login failed." });
       setSubmitting(false);

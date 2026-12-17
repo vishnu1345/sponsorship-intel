@@ -66,7 +66,7 @@ def _migrated_database() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _clean_state() -> Iterator[None]:
     with get_engine().begin() as conn:
-        conn.execute(text("TRUNCATE notes, users RESTART IDENTITY CASCADE"))
+        conn.execute(text("TRUNCATE creator_profiles, notes, users RESTART IDENTITY CASCADE"))
     limiter.reset()
     yield
 

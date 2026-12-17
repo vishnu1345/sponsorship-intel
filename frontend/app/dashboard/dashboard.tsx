@@ -3,11 +3,16 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
-import { ApiError, apiFetch, type Note, type User } from "@/lib/api";
+import InstagramConnectPlaceholder from "@/components/instagram-connect-placeholder";
+import { ApiError, apiFetch, type Category, type Note, type Profile } from "@/lib/api";
+import { useSession } from "@/lib/use-session";
 
 export default function Dashboard() {
   const router = useRouter();
-  const [user, setUser] = useState<User | null>(null);
+  const { state } = useSession("onboarded");
+  const user = state.status === "ready" ? state.user : null;
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [labels, setLabels] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState<Note[]>([]);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -25,18 +30,24 @@ export default function Dashboard() {
   );
 
   useEffect(() => {
+    if (!user) return; // wait until the session gate has resolved
     let cancelled = false;
-    Promise.all([apiFetch<User>("/users/me"), apiFetch<Note[]>("/notes")])
-      .then(([me, list]) => {
+    Promise.all([
+      apiFetch<Profile>("/users/profile"),
+      apiFetch<Category[]>("/taxonomy/categories"),
+      apiFetch<Note[]>("/notes"),
+    ])
+      .then(([p, cats, list]) => {
         if (cancelled) return;
-        setUser(me);
+        setProfile(p);
+        setLabels(Object.fromEntries(cats.map((c) => [c.id, c.label])));
         setNotes(list);
       })
       .catch((err) => !cancelled && handleError(err));
     return () => {
       cancelled = true;
     };
-  }, [handleError]);
+  }, [user, handleError]);
 
   async function addNote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -74,7 +85,8 @@ export default function Dashboard() {
     router.replace("/login");
   }
 
-  if (!user) {
+  if (state.status === "error") return <p role="alert" className="form-error">{state.message}</p>;
+  if (!user || !profile) {
     return error ? <p role="alert" className="form-error">{error}</p> : <p>Loading your account…</p>;
   }
 
@@ -88,6 +100,35 @@ export default function Dashboard() {
       </header>
 
       {error && <p role="alert" className="form-error">{error}</p>}
+
+      <section className="profile-card" aria-labelledby="profile-heading">
+        <h2 id="profile-heading" data-testid="profile-display-name">{profile.display_name}</h2>
+        <dl>
+          <dt>Categories</dt>
+          <dd data-testid="profile-categories">{profile.categories.map((c) => labels[c] ?? c).join(", ")}</dd>
+          <dt>Instagram</dt>
+          <dd>
+            <span data-testid="profile-ig-handle">@{profile.ig_handle}</span>{" "}
+            <span className="badge" title="Entered by you; not verified with Instagram">Self-reported · unverified</span>
+          </dd>
+          <dt>Followers</dt>
+          <dd>
+            <span data-testid="profile-audience-size">{profile.audience_size.toLocaleString("en-US")}</span>{" "}
+            <span className="badge" title="Entered by you; not verified with Instagram">Self-reported · unverified</span>
+          </dd>
+          <dt>Onboarding completed</dt>
+          <dd>{profile.onboarding_completed_at ? new Date(profile.onboarding_completed_at).toLocaleString() : "Not yet"}</dd>
+          <dt>Terms accepted</dt>
+          <dd>
+            {profile.terms_accepted_at ? new Date(profile.terms_accepted_at).toLocaleDateString() : "—"}{" "}
+            <span className="hint">(version {profile.terms_version})</span>
+          </dd>
+        </dl>
+        <p className="hint">
+          Verified data from Instagram will appear separately once account connection is available.
+        </p>
+        <InstagramConnectPlaceholder />
+      </section>
 
       <section>
         <h2>Private notes</h2>

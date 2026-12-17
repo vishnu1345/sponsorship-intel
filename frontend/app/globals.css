@@ -66,3 +66,23 @@ button:disabled { opacity: 0.6; cursor: progress; }
 .notes { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
 .notes li { display: flex; justify-content: space-between; gap: 0.75rem; align-items: center; padding: 0.5rem 0.75rem; border: 1px solid #8884; border-radius: 6px; }
 a { color: inherit; }
+
+/* --- Onboarding & profile ------------------------------------------------------- */
+fieldset.categories { border: 1px solid #8884; border-radius: 6px; padding: 0.75rem; display: flex; flex-direction: column; gap: 0.5rem; }
+fieldset.categories legend { font-weight: 600; padding: 0 0.25rem; }
+fieldset[aria-invalid="true"] { border-color: #d33; }
+.category-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.35rem 0.75rem; }
+label.check { flex-direction: row; align-items: center; gap: 0.5rem; font-weight: 400; }
+label.check input { width: auto; padding: 0; }
+label.terms { align-items: flex-start; }
+.input-prefix { display: flex; align-items: center; gap: 0.35rem; }
+.input-prefix input { flex: 1; }
+button.secondary { background: transparent; color: inherit; }
+.info-box { margin-top: 0.5rem; padding: 0.75rem; border-radius: 6px; border: 1px solid #3b82f655; background: #3b82f612; font-size: 0.925rem; }
+.placeholder-banner { padding: 0.75rem; border-radius: 6px; border: 1px solid #d9770666; background: #d9770614; margin-bottom: 1.5rem; }
+.legal h2 { margin: 1.25rem 0 0.5rem; font-size: 1.1rem; }
+.legal ul { padding-left: 1.25rem; }
+.profile-card { border: 1px solid #8884; border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 2rem; }
+.profile-card dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1rem; margin: 0.75rem 0; }
+.profile-card dt { font-weight: 600; }
+.badge { font-size: 0.75rem; padding: 0.1rem 0.45rem; border-radius: 999px; border: 1px solid #d9770666; background: #d9770614; white-space: nowrap; }

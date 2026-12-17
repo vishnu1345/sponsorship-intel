@@ -48,7 +48,7 @@ jobs:
       - run: pytest -v -W error
 
   frontend-checks:
-    name: Frontend typecheck, lint, test, build
+    name: Frontend typecheck, lint, unit tests, build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -112,7 +112,38 @@ jobs:
       - name: Run backend tests inside the container (isolated _test database)
         run: docker compose exec -T backend pytest -v -W error
 
-      - name: End-to-end auth checks through the Next.js proxy
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Playwright (Chromium)
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      # Runs before e2e_auth.py, which deliberately trips the login rate limit at the end.
+      - name: Browser end-to-end tests (signup -> login -> onboarding -> dashboard)
+        working-directory: frontend
+        env:
+          CI: "1"
+          E2E_BASE_URL: http://localhost:3000
+        run: npm run test:e2e
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: End-to-end auth and profile checks through the Next.js proxy
         run: |
           set -a; . ./.env; set +a
           python3 scripts/e2e_auth.py

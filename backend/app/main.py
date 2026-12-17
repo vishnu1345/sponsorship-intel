@@ -8,17 +8,18 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
-from app.routers import auth, notes, users
+from app.routers import auth, meta, notes, users
 
 logger = logging.getLogger("app")
 
 # Fail fast at startup if required settings (e.g. JWT_SECRET) are missing or unsafe.
 get_settings()
 
-app = FastAPI(title="sponsorship-intel API", version="0.2.0")
+app = FastAPI(title="sponsorship-intel API", version="0.3.0")
 app.include_router(auth.router)
 app.include_router(users.router)
 app.include_router(notes.router)
+app.include_router(meta.router)
 
 
 @app.exception_handler(RequestValidationError)

@@ -86,7 +86,9 @@ csrf = jar["si_csrf"]
 
 # --- protected endpoint ------------------------------------------------------------
 status, data, _, _ = request("GET", "/api/users/me", cookies=jar)
-check(status == 200 and data["email"] == alice and set(data) == {"id", "email"}, "/api/users/me with cookie -> 200 {id, email}")
+check(status == 200 and data["email"] == alice and set(data) == {"id", "email", "onboarding_completed"},
+      "/api/users/me with cookie -> 200 {id, email, onboarding_completed}")
+check(data["onboarding_completed"] is False, "new user has incomplete onboarding")
 status, _, _, _ = request("GET", "/api/users/me")
 check(status == 401, "/api/users/me without cookie -> 401")
 status, _, _, _ = request("GET", "/api/users/me", cookies={"si_access": "tampered.jwt.value"})
@@ -123,6 +125,32 @@ status, _, _, _ = request("POST", "/api/notes", {"content": "planted", "user_id"
 check(status == 422, "client-supplied user_id is rejected (422)")
 status, data, _, _ = request("GET", f"/api/notes/{note['id']}", cookies=jar)
 check(status == 200 and data["content"] == "alice secret", "owner's note is unchanged")
+
+# --- creator profile / onboarding through the proxy ------------------------------------------
+status, legal, _, _ = request("GET", "/api/legal/current")
+check(status == 200 and legal["placeholder"] is True, "terms version is served and marked as placeholder")
+profile_body = {"display_name": "Alice", "categories": ["technology"], "audience_size": 1200,
+                "ig_handle": "@Alice.E2E", "terms_version": legal["terms_version"]}
+alice_hdrs = {"Origin": ORIGIN, "X-CSRF-Token": csrf}
+status, _, _, _ = request("GET", "/api/users/profile", cookies=jar)
+check(status == 404, "GET /api/users/profile before onboarding -> 404")
+status, _, _, _ = request("POST", "/api/users/profile", profile_body, cookies=jar, headers=alice_hdrs)
+check(status == 400, "POST /api/users/profile without terms acceptance -> 400")
+status, _, _, _ = request("POST", "/api/users/profile", {**profile_body, "accept_terms": True}, cookies=jar, headers={"Origin": ORIGIN})
+check(status == 403, "POST /api/users/profile without CSRF token -> 403")
+status, created, _, _ = request("POST", "/api/users/profile", {**profile_body, "accept_terms": True}, cookies=jar, headers=alice_hdrs)
+check(status == 201 and created["ig_handle"] == "alice.e2e" and created["data_source"] == "self_reported",
+      "POST /api/users/profile with terms -> 201, handle normalized, marked self-reported")
+status, updated, _, _ = request("POST", "/api/users/profile", {**profile_body, "display_name": "Alice B"}, cookies=jar, headers=alice_hdrs)
+check(status == 200 and updated["onboarding_completed_at"] == created["onboarding_completed_at"],
+      "repeat POST updates (200) and keeps onboarding_completed_at")
+status, data, _, _ = request("GET", "/api/users/me", cookies=jar)
+check(data["onboarding_completed"] is True, "/api/users/me reports onboarding_completed after onboarding")
+status, _, _, _ = request("GET", "/api/users/profile", cookies=bob_jar)
+check(status == 404, "other tenant does not see this profile")
+status, _, _, _ = request("POST", "/api/users/profile", {**profile_body, "accept_terms": True, "user_id": data["id"]},
+                          cookies=bob_jar, headers=bob_hdrs)
+check(status == 422, "ownership fields in the profile body are rejected (422)")
 
 # --- logout ----------------------------------------------------------------------------
 status, _, set_cookies, _ = request("POST", "/api/auth/logout", cookies=jar, headers={"Origin": ORIGIN})

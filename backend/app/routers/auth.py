@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from app.config import Settings, get_settings
 from app.deps import DbSession, verify_trusted_origin
 from app.models import User
+from app.profiles import user_out
 from app.rate_limit import auth_rate_limit, enforce_rate_limit
 from app.schemas import LoginRequest, SignupRequest, UserOut
 from app.security import (
@@ -58,7 +59,7 @@ def _clear_auth_cookies(response: Response, settings: Settings) -> None:
     response_model=UserOut,
     dependencies=[Depends(auth_rate_limit), Depends(verify_trusted_origin)],
 )
-def signup(body: SignupRequest, db: DbSession) -> User:
+def signup(body: SignupRequest, db: DbSession) -> UserOut:
     user = User(email=body.email, hashed_password=hash_password(body.password))
     db.add(user)
     try:
@@ -70,7 +71,7 @@ def signup(body: SignupRequest, db: DbSession) -> User:
             raise HTTPException(status.HTTP_409_CONFLICT, detail="Email already registered") from None
         raise
     logger.info("User registered id=%s", user.id)
-    return user
+    return UserOut(id=user.id, email=user.email, onboarding_completed=False)
 
 
 @router.post(
@@ -78,7 +79,7 @@ def signup(body: SignupRequest, db: DbSession) -> User:
     response_model=UserOut,
     dependencies=[Depends(auth_rate_limit), Depends(verify_trusted_origin)],
 )
-def login(body: LoginRequest, response: Response, db: DbSession, settings: SettingsDep) -> User:
+def login(body: LoginRequest, response: Response, db: DbSession, settings: SettingsDep) -> UserOut:
     # Per-account limit as well: cannot be bypassed by changing client address/headers.
     enforce_rate_limit(f"login-account|{body.email}")
     user = db.scalars(select(User).where(User.email == body.email)).one_or_none()
@@ -93,7 +94,8 @@ def login(body: LoginRequest, response: Response, db: DbSession, settings: Setti
     token = create_access_token(settings, user.id, csrf)
     _set_auth_cookies(response, settings, token, csrf)
     response.headers["Cache-Control"] = "no-store"
-    return user
+    # onboarding_completed lets the client route to /onboarding or /dashboard right away.
+    return user_out(db, user)
 
 
 @router.post(

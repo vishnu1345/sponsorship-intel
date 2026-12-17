@@ -9,3 +9,6 @@ next-env.d.ts
 npm-debug.log*
 Dockerfile
 .dockerignore
+playwright-report
+test-results
+blob-report

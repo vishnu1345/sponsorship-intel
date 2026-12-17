@@ -7,13 +7,32 @@ export const CSRF_COOKIE = "si_csrf";
 export const CSRF_HEADER = "X-CSRF-Token";
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+export type FieldErrors = Record<string, string>;
+
 export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** Per-field messages from a FastAPI 422 response, keyed by body field name. */
+    public fieldErrors: FieldErrors = {},
   ) {
     super(message);
   }
+}
+
+type ValidationIssue = { loc?: unknown[]; msg?: string };
+
+export function fieldErrorsFrom422(detail: unknown): FieldErrors {
+  const out: FieldErrors = {};
+  if (!Array.isArray(detail)) return out;
+  for (const issue of detail as ValidationIssue[]) {
+    const loc = Array.isArray(issue.loc) ? issue.loc : [];
+    const field = loc[0] === "body" ? loc[1] : loc[0];
+    if (typeof field === "string" && !out[field]) {
+      out[field] = (issue.msg ?? "Invalid value").replace(/^Value error, /, "");
+    }
+  }
+  return out;
 }
 
 export function readCookie(name: string): string | null {
@@ -54,12 +73,34 @@ export async function apiFetch<T = unknown>(path: string, init: RequestInit = {}
   const body: unknown = await res.json().catch(() => null);
   if (!res.ok) {
     const detail = body && typeof body === "object" && "detail" in body ? (body as { detail: unknown }).detail : null;
-    throw new ApiError(res.status, messageFor(res.status, detail));
+    throw new ApiError(res.status, messageFor(res.status, detail), res.status === 422 ? fieldErrorsFrom422(detail) : {});
   }
   return body as T;
 }
 
-export type User = { id: string; email: string };
+export type User = { id: string; email: string; onboarding_completed: boolean };
+
+export type Profile = {
+  display_name: string;
+  categories: string[];
+  audience_size: number;
+  ig_handle: string;
+  onboarding_completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  terms_version: string | null;
+  terms_accepted_at: string | null;
+  data_source: "self_reported";
+  instagram_verified: false;
+};
+
+export type Category = { id: string; label: string };
+export type LegalInfo = { terms_version: string; placeholder: boolean; terms_path: string; privacy_path: string };
+
+/** Where an authenticated user belongs. */
+export function homeFor(user: Pick<User, "onboarding_completed">): "/dashboard" | "/onboarding" {
+  return user.onboarding_completed ? "/dashboard" : "/onboarding";
+}
 export type Note = { id: string; content: string; created_at: string; updated_at: string };
 
 export const PASSWORD_MIN_LENGTH = 15;
