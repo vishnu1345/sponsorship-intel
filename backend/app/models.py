@@ -18,6 +18,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    Numeric,
     PrimaryKeyConstraint,
     Table,
     Text,
@@ -26,7 +27,7 @@ from sqlalchemy import (
     text,
 )
 from pgvector.sqlalchemy import Vector
-from sqlalchemy.dialects.postgresql import ARRAY, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -325,6 +326,9 @@ class Article(Base):
         Index("ix_articles_processing_queue", "processing_status", text("COALESCE(published_at, fetched_at)")),
         Index("ix_articles_effective_at", text("COALESCE(published_at, fetched_at)")),
         Index("ix_articles_normalized_title", "normalized_title"),
+        # Phase 7: full-text search for the discovery agent's search_articles tool
+        Index("ix_articles_fts", text("to_tsvector('english'::regconfig, (title || ' '::text) || COALESCE(summary, ''::text))"),
+              postgresql_using="gin"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -601,4 +605,181 @@ class EventArticle(Base):
     brand_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     is_representative: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     similarity_to_representative: Mapped[float | None] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+
+# =============================================================================================
+# Phase 7: outbound discovery agent (run history, execution trace, candidates, evidence).
+# Shared platform data: no user_id. Agent output is never a verified brand, event or sponsorship.
+# =============================================================================================
+
+AGENT_TYPES = ("outbound_discovery",)
+AGENT_RUN_STATUSES = ("pending", "running", "completed", "no_finding", "budget_exhausted", "failed")
+AGENT_STEP_TYPES = ("tool_call", "invalid_output", "finish")
+AGENT_STEP_STATUSES = ("ok", "error", "rejected", "budget_exceeded", "duplicate_call")
+CANDIDATE_STATUSES = ("pending_review", "accepted", "rejected", "duplicate")
+CANDIDATE_FINDING_KINDS = ("new_event", "existing_event_evidence")
+CANDIDATE_BRAND_RESOLUTIONS = ("existing", "proposed", "ambiguous")
+EVIDENCE_TYPES = ("stored_article", "webpage", "search_result")
+
+
+class AgentRun(Base):
+    __tablename__ = "agent_runs"
+    __table_args__ = (
+        CheckConstraint(_in_list("agent_type", AGENT_TYPES), name="ck_agent_runs_agent_type"),
+        CheckConstraint(_in_list("status", AGENT_RUN_STATUSES), name="ck_agent_runs_status"),
+        CheckConstraint("(status IN ('pending', 'running')) = (finished_at IS NULL)", name="ck_agent_runs_finished"),
+        CheckConstraint("tool_call_count >= 0 AND model_call_count >= 0 AND invalid_output_count >= 0",
+                        name="ck_agent_runs_counts_nonneg"),
+        Index("ix_agent_runs_started_at", "started_at"),
+        Index("ix_agent_runs_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    agent_type: Mapped[str] = mapped_column(Text, nullable=False)
+    objective: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    provider: Mapped[str] = mapped_column(Text, nullable=False)
+    model: Mapped[str] = mapped_column(Text, nullable=False)
+    search_provider: Mapped[str] = mapped_column(Text, nullable=False)
+    budgets: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    termination_reason: Mapped[str | None] = mapped_column(Text)
+    decision_summary: Mapped[str | None] = mapped_column(Text)  # concise final rationale, no reasoning trace
+    tool_call_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    model_call_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    invalid_output_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    estimated_cost: Mapped[float | None] = mapped_column(Numeric(12, 6))  # NULL: local inference, no cost
+    error_message: Mapped[str | None] = mapped_column(Text)
+
+
+class AgentToolCall(Base):
+    """Execution trace: one row per model decision (tool call, invalid output or finish)."""
+
+    __tablename__ = "agent_tool_calls"
+    __table_args__ = (
+        UniqueConstraint("agent_run_id", "sequence", name="uq_agent_tool_calls_run_sequence"),
+        CheckConstraint(_in_list("step_type", AGENT_STEP_TYPES), name="ck_agent_tool_calls_step_type"),
+        CheckConstraint(_in_list("status", AGENT_STEP_STATUSES), name="ck_agent_tool_calls_status"),
+        CheckConstraint("sequence >= 1 AND duration_ms >= 0", name="ck_agent_tool_calls_bounds"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    agent_run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("agent_runs.id", ondelete="CASCADE", name="fk_agent_tool_calls_agent_run_id"),
+        nullable=False,
+    )
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    step_type: Mapped[str] = mapped_column(Text, nullable=False)
+    tool_name: Mapped[str | None] = mapped_column(Text)
+    arguments: Mapped[dict | None] = mapped_column(JSONB)  # sanitized, bounded
+    rationale: Mapped[str | None] = mapped_column(Text)  # model's one-line stated reason (bounded)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    result_summary: Mapped[str | None] = mapped_column(Text)  # bounded; never full external content
+    evidence_refs: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default="{}")
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class DiscoveryCandidate(TimestampMixin, Base):
+    """Agent-proposed finding awaiting human review. Never a verified event or sponsorship."""
+
+    __tablename__ = "discovery_candidates"
+    __table_args__ = (
+        CheckConstraint(_in_list("status", CANDIDATE_STATUSES), name="ck_discovery_candidates_status"),
+        CheckConstraint(_in_list("finding_kind", CANDIDATE_FINDING_KINDS), name="ck_discovery_candidates_finding_kind"),
+        CheckConstraint(_in_list("brand_resolution", CANDIDATE_BRAND_RESOLUTIONS),
+                        name="ck_discovery_candidates_brand_resolution"),
+        CheckConstraint("signal_type ~ '^[a-z][a-z0-9_]{1,49}$'", name="ck_discovery_candidates_signal_type_format"),
+        CheckConstraint("(brand_resolution = 'existing') = (brand_id IS NOT NULL)",
+                        name="ck_discovery_candidates_brand_link"),
+        CheckConstraint("brand_id IS NOT NULL OR proposed_brand_name IS NOT NULL",
+                        name="ck_discovery_candidates_brand_identity"),
+        CheckConstraint("cardinality(relevant_creator_categories) >= 1", name="ck_discovery_candidates_categories"),
+        CheckConstraint("char_length(title) BETWEEN 5 AND 200", name="ck_discovery_candidates_title_length"),
+        CheckConstraint("char_length(observed_fact) BETWEEN 10 AND 1000", name="ck_discovery_candidates_fact_length"),
+        CheckConstraint("char_length(opportunity_hypothesis) BETWEEN 10 AND 600",
+                        name="ck_discovery_candidates_hypothesis_length"),
+        # Sponsorship intent is only ever confirmed by a human reviewer accepting the candidate.
+        CheckConstraint("NOT sponsorship_confirmed OR status = 'accepted'", name="ck_discovery_candidates_confirmed"),
+        CheckConstraint("dedup_key ~ '^[0-9a-f]{64}$'", name="ck_discovery_candidates_dedup_key_format"),
+        # One live candidate per finding identity (concurrent runs cannot both insert it).
+        Index("uq_discovery_candidates_dedup_key", "dedup_key", unique=True,
+              postgresql_where=text("status <> 'rejected'")),
+        Index("ix_discovery_candidates_brand_id", "brand_id"),
+        Index("ix_discovery_candidates_status_created", "status", "created_at"),
+        Index("ix_discovery_candidates_agent_run_id", "agent_run_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    agent_run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("agent_runs.id", ondelete="RESTRICT", name="fk_discovery_candidates_agent_run_id"),
+        nullable=False,
+    )
+    brand_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("brands.id", ondelete="RESTRICT", name="fk_discovery_candidates_brand_id"),
+    )
+    brand_resolution: Mapped[str] = mapped_column(Text, nullable=False)
+    possible_brand_ids: Mapped[list[uuid.UUID] | None] = mapped_column(ARRAY(UUID(as_uuid=True)))
+    proposed_brand_name: Mapped[str | None] = mapped_column(Text)
+    proposed_brand_normalized_name: Mapped[str | None] = mapped_column(Text)
+    proposed_brand_website: Mapped[str | None] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    observed_fact: Mapped[str] = mapped_column(Text, nullable=False)
+    signal_type: Mapped[str] = mapped_column(Text, nullable=False)
+    opportunity_hypothesis: Mapped[str] = mapped_column(Text, nullable=False)
+    relevant_creator_categories: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False)
+    sponsorship_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending_review")
+    finding_kind: Mapped[str] = mapped_column(Text, nullable=False)
+    event_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("events.id", ondelete="SET NULL", name="fk_discovery_candidates_event_id"),
+    )
+    event_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    dedup_key: Mapped[str] = mapped_column(Text, nullable=False)
+    validation_notes: Mapped[str | None] = mapped_column(Text)  # what the application checked/adjusted
+    review_notes: Mapped[str | None] = mapped_column(Text)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DiscoveryEvidence(Base):
+    """Provenance for a candidate. Every row comes from a tool result obtained in the run
+    (agent_tool_call_id); excerpts are verified verbatim against the retrieved text."""
+
+    __tablename__ = "discovery_evidence"
+    __table_args__ = (
+        CheckConstraint(_in_list("evidence_type", EVIDENCE_TYPES), name="ck_discovery_evidence_type"),
+        CheckConstraint("excerpt IS NULL OR char_length(excerpt) <= 500", name="ck_discovery_evidence_excerpt_length"),
+        UniqueConstraint("candidate_id", "normalized_url", name="uq_discovery_evidence_candidate_url"),
+        Index("ix_discovery_evidence_normalized_url", "normalized_url"),
+        Index("ix_discovery_evidence_article_id", "article_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    candidate_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("discovery_candidates.id", ondelete="CASCADE",
+                                       name="fk_discovery_evidence_candidate_id"), nullable=False,
+    )
+    agent_tool_call_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("agent_tool_calls.id", ondelete="SET NULL",
+                                       name="fk_discovery_evidence_agent_tool_call_id"),
+    )
+    article_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("articles.id", ondelete="SET NULL", name="fk_discovery_evidence_article_id"),
+    )
+    source_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("sources.id", ondelete="SET NULL", name="fk_discovery_evidence_source_id"),
+    )
+    evidence_type: Mapped[str] = mapped_column(Text, nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    normalized_url: Mapped[str] = mapped_column(Text, nullable=False)
+    source_title: Mapped[str | None] = mapped_column(Text)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    excerpt: Mapped[str | None] = mapped_column(Text)
+    supports_claim: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

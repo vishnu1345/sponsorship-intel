@@ -26,6 +26,11 @@ services:
       - ./backend/tests:/app/tests
       - model-cache:/models
 
+  discovery-agent:
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/tests:/app/tests
+
   frontend:
     volumes:
       - ./frontend:/app

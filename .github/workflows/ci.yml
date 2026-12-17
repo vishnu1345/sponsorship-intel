@@ -143,6 +143,16 @@ jobs:
             pytest -v -W error tests/test_processing_units.py tests/test_processing_pipeline.py \
             tests/test_article_processor_worker.py
 
+      - name: Discovery agent CLI completes a bounded manual run with the mock provider (no model, no web)
+        # The `ollama` service (profile llm) is never started in CI: no model downloads. The agent
+        # logic is covered by the deterministic tests above (scripted LLM, mocked HTTP and search).
+        run: |
+          docker compose --profile agent run --rm -e LLM_PROVIDER=mock -e SEARCH_PROVIDER=disabled \
+            discovery-agent | tee agent-run.txt
+          grep -q "no_finding (model_finished_without_finding)" agent-run.txt
+          docker compose exec -T backend python -m app.agents.review runs --limit 1 | grep -q '"status": "no_finding"'
+          if docker compose ps --services --status running | grep -qx ollama; then echo "ollama must not run in CI"; exit 1; fi
+
       - uses: actions/setup-node@v7
         with:
           node-version: "24"

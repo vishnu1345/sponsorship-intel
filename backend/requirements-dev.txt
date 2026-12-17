@@ -3,3 +3,7 @@
 pytest==9.2.0
 httpx2==2.18.1  # HTTP client required by fastapi.testclient.TestClient
 spacy==3.8.21                    # entity-extraction tests use a blank pipeline (no model download)
+# spaCy's CLI imports typer/click at import time; pinned so every build resolves the same versions
+# (an older typer uses a click API that warns, which fails the -W error test runs).
+typer==0.29.4
+click==8.5.1

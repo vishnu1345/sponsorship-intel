@@ -126,6 +126,32 @@ class RssCrawler:
                 lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": CRAWLER_LOCK_KEY})
                 lock_conn.commit()
 
+    def crawl_one(self, source_id: uuid.UUID, *, force: bool = False) -> tuple[str, SourceResult | None]:
+        """Crawl ONE active RSS source now, with the same lock, due-ness, robots.txt, validators
+        and run history as a scheduled cycle (used by the discovery agent's fetch_rss tool).
+
+        Returns (outcome, result): outcome is "crawled", "not_found" (no active rss source with
+        that id), "not_due" (fetched too recently; no request made) or "busy" (a crawl cycle
+        holds the advisory lock; no request made)."""
+        engine = self._sessions.kw["bind"]
+        with engine.connect() as lock_conn:
+            acquired = lock_conn.scalar(text("SELECT pg_try_advisory_lock(:k)"), {"k": CRAWLER_LOCK_KEY})
+            lock_conn.commit()
+            if not acquired:
+                return "busy", None
+            try:
+                src = next((s for s in self._load_sources() if s.id == source_id), None)
+                if src is None:
+                    return "not_found", None
+                if not force and not self._is_due(src):
+                    return "not_due", None
+                robots = (RobotsPolicy(self._fetcher, self.settings.rss_user_agent)
+                          if self.settings.rss_respect_robots_txt else None)
+                return "crawled", self.crawl_source(src, robots)
+            finally:
+                lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": CRAWLER_LOCK_KEY})
+                lock_conn.commit()
+
     def _run_locked(self, force: bool) -> CycleResult:
         t0 = time.monotonic()
         cycle = CycleResult(started_at=self._now())

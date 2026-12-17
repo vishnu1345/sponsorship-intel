@@ -4,7 +4,7 @@ Foundation for the Sponsorship Intel SaaS: a **Next.js (App Router, TypeScript)*
 a **FastAPI (Python 3.12)** backend and **PostgreSQL 17 + pgvector**, all run locally with
 Docker Compose. Only free, open-source tooling is used.
 
-> Status: Phase 6. Email/password auth (Argon2id, JWT in HttpOnly cookies, CSRF protection),
+> Status: Phase 7. Email/password auth (Argon2id, JWT in HttpOnly cookies, CSRF protection),
 > per-user tenant isolation, and **creator onboarding** (profile, categories, terms acceptance).
 > Instagram details are **self-reported and unverified**: there is no Instagram integration yet (the Basic
 > Display API is discontinued; a future phase will use Meta's official APIs for Business/Creator accounts).
@@ -19,8 +19,13 @@ Docker Compose. Only free, open-source tooling is used.
 > (no paid or remote inference): sentence-transformers embeddings (all-MiniLM-L6-v2, 384-d) stored in pgvector,
 > exact / title / semantic duplicate *candidates* (non-destructive links), spaCy entity extraction plus conservative
 > known-brand matching, many-to-many article→brand links with evidence offsets, and basic **event candidates**
-> (unverified groupings of articles about the same brand announcement). No LLMs, research agents,
-> sponsorship classification, scoring, matching or outreach.
+> (unverified groupings of articles about the same brand announcement).
+> Phase 7 adds the first **intelligent agent**: a bounded, **manually run** outbound discovery agent. A local model
+> (Ollama, `qwen3:1.7b`, optional Compose profile) uses ten application-controlled tools (aggregated creator demand,
+> registry, stored articles and events, registered RSS refresh, optional SearXNG search, allow-listed page fetch) under
+> hard budgets, and may store **one** evidence-backed discovery candidate for **human review**, or finish without one.
+> Evidence is verified against what the tools actually returned; brands are never created automatically; nothing is
+> published to creators. No paid APIs, no scheduling, no matching or outreach.
 
 ## Quick start
 
@@ -39,6 +44,10 @@ docker compose exec rss-worker python -m app.workers.rss_worker --once --force
 # then processes pending articles every 5 min; to process now:
 docker compose exec article-processor python -m app.workers.article_processor --once
 python3 scripts/e2e_auth.py   # optional: end-to-end auth checks through the Next.js proxy
+# Discovery agent (manual): local model once (~1.4 GB), then one bounded run
+docker compose --profile llm up -d ollama && docker compose exec ollama ollama pull qwen3:1.7b
+docker compose --profile agent run --rm discovery-agent
+docker compose exec backend python -m app.agents.review candidates     # inspect / review results
 ```
 
 Open http://localhost:3000 — the page shows `Backend status: ok`. Then **Sign up** → **Log in** →
@@ -53,6 +62,8 @@ docker compose exec backend pytest -v            # isolated <POSTGRES_DB>_test d
                                                  # processing tests; mocked HTTP and embedder, no network)
 docker compose exec article-processor env RUN_MODEL_TESTS=1 pytest -v tests/test_processing_models.py
                                                  # opt-in: real local models on synthetic fixtures
+docker compose --profile agent run --rm -e RUN_LLM_TESTS=1 discovery-agent pytest -v tests/test_agent_llm.py
+                                                 # opt-in: real local LLM (needs the ollama service + model)
 cd frontend && npm run typecheck && npm run lint && npm test && npm run build   # npm test = Vitest
 cd frontend && npx playwright install chromium && npm run test:e2e              # browser flow (stack running)
 set -a; . ./.env; set +a; python3 scripts/e2e_registry.py   # registry checks (after the seed)
@@ -72,6 +83,7 @@ python3 scripts/e2e_auth.py                     # API checks via the proxy (run 
 | `/api/taxonomy/categories`, `/api/legal/current` | Public reference data |
 | `/api/brands`, `/api/brands/{id}`, `/api/brand-taxonomy` | Brand registry reads (logged-in creators) |
 | `http://localhost:8000/brands`, `/sources` (+ `/{id}`) | Registry admin API: `X-Admin-API-Key` header, backend port only (the web proxy refuses it) |
+| `http://localhost:8000/discovery/candidates`, `/agent-runs` (+ `/{id}`) | Discovery agent results and traces (admin key, read-only) |
 | http://localhost:8000/health | FastAPI health endpoint |
 | http://localhost:8000/docs | FastAPI OpenAPI UI |
 | `localhost:5432` | PostgreSQL (port configurable via `POSTGRES_HOST_PORT`) |
@@ -104,6 +116,18 @@ docker compose exec postgres psql -U sponsorship -d sponsorship_intel -c \
 
 Embedding/duplicate thresholds and event grouping are **experimental**: event candidates are not verified
 events and not sponsorship opportunities. See CLAUDE.md "Phase 6" for the pipeline, schema, SQL and limits.
+
+### Discovery agent: runs and candidates
+
+```bash
+docker compose exec backend python -m app.agents.review runs              # status, reason, counts, tokens
+docker compose exec backend python -m app.agents.review run <run-id>      # step-by-step trace
+docker compose exec backend python -m app.agents.review candidate <id>    # finding + verified evidence
+docker compose exec backend python -m app.agents.review decide <id> accept|reject|duplicate --notes "..."
+```
+
+Candidates are unverified research output (`pending_review`); `sponsorship_confirmed` can only be set by a human
+reviewer. See CLAUDE.md "Phase 7" for the tools, budgets, validation rules, schema and limits.
 
 ### Admin API example
 
