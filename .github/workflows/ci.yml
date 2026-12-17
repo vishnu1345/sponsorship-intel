@@ -89,6 +89,10 @@ jobs:
           echo "::add-mask::$secret"
           sed -i "s|^JWT_SECRET=$|JWT_SECRET=${secret}|" .env
           grep -q "^JWT_SECRET=.\{64,\}" .env
+          admin_key="$(openssl rand -hex 32)"
+          echo "::add-mask::$admin_key"
+          sed -i "s|^ADMIN_API_KEY=$|ADMIN_API_KEY=${admin_key}|" .env
+          grep -q "^ADMIN_API_KEY=.\{64,\}" .env
 
       - name: Validate compose file
         run: docker compose config --quiet
@@ -142,6 +146,15 @@ jobs:
             frontend/test-results
           retention-days: 7
           if-no-files-found: ignore
+
+      - name: Seed the registry twice (idempotency) and check registry endpoints
+        run: |
+          docker compose exec -T backend python -m app.seed
+          docker compose exec -T backend python -m app.seed | tee seed-second-run.txt
+          grep -q "brands: created=0, updated=0, unchanged=3" seed-second-run.txt
+          grep -q "sources: created=0, updated=0, unchanged=3" seed-second-run.txt
+          set -a; . ./.env; set +a
+          python3 scripts/e2e_registry.py
 
       - name: End-to-end auth and profile checks through the Next.js proxy
         run: |

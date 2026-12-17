@@ -11,15 +11,21 @@ from datetime import datetime
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Column,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
+    Index,
     Integer,
+    PrimaryKeyConstraint,
+    Table,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 class Base(DeclarativeBase):
@@ -110,3 +116,176 @@ class CreatorProfile(TimestampMixin, Base):
     audience_size: Mapped[int] = mapped_column(Integer, nullable=False)
     ig_handle: Mapped[str] = mapped_column(Text, nullable=False)
     onboarding_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+
+# =============================================================================================
+# Shared platform data: brand & source registry (Phase 4).
+# These tables intentionally have NO user_id: they are not tenant-owned. Future creator-specific
+# data about brands (saved brands, recommendations, outreach, deals) goes in separate
+# tenant-owned tables that reference these by id.
+# =============================================================================================
+
+CLASSIFICATION_TYPES = ("industry", "business_model")
+BRAND_DISCOVERY_METHODS = ("manual", "seed")
+SOURCE_ORIGINS = ("manual", "seed")
+SOURCE_TYPES = ("rss", "news_website", "brand_website", "sitemap", "press_release", "public_api")
+LANGUAGE_CODE_PATTERN = r"^[a-z]{2}(-[A-Z]{2})?$"
+
+
+def _in_list(column: str, values: tuple[str, ...]) -> str:
+    return f"{column} IN ({', '.join(repr(v) for v in values)})"
+
+
+class BrandTaxonomyTerm(TimestampMixin, Base):
+    """Brand classification vocabulary (industries and business models).
+
+    Rows are reference data managed by Alembic migrations (stable `key`, display `label`).
+    Separate from creator content categories (app/taxonomy.py) by design.
+    """
+
+    __tablename__ = "brand_taxonomy_terms"
+    __table_args__ = (
+        UniqueConstraint("classification_type", "key", name="uq_brand_taxonomy_terms_type_key"),
+        # Target of the composite FK from source_industries (enforces "industry only").
+        UniqueConstraint("id", "classification_type", name="uq_brand_taxonomy_terms_id_type"),
+        CheckConstraint(_in_list("classification_type", CLASSIFICATION_TYPES), name="ck_brand_taxonomy_terms_type"),
+        CheckConstraint("key ~ '^[a-z0-9_]{1,64}$'", name="ck_brand_taxonomy_terms_key_format"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    classification_type: Mapped[str] = mapped_column(Text, nullable=False)
+    key: Mapped[str] = mapped_column(Text, nullable=False)
+    label: Mapped[str] = mapped_column(Text, nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+
+
+brand_classifications = Table(
+    "brand_classifications",
+    Base.metadata,
+    Column("brand_id", UUID(as_uuid=True), ForeignKey("brands.id", ondelete="CASCADE",
+                                                     name="fk_brand_classifications_brand_id_brands"), nullable=False),
+    Column("term_id", UUID(as_uuid=True), ForeignKey("brand_taxonomy_terms.id", ondelete="RESTRICT",
+                                                    name="fk_brand_classifications_term_id_terms"), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    PrimaryKeyConstraint("brand_id", "term_id", name="pk_brand_classifications"),
+    Index("ix_brand_classifications_term_id", "term_id"),
+)
+
+source_industries = Table(
+    "source_industries",
+    Base.metadata,
+    Column("source_id", UUID(as_uuid=True), ForeignKey("sources.id", ondelete="CASCADE",
+                                                      name="fk_source_industries_source_id_sources"), nullable=False),
+    Column("term_id", UUID(as_uuid=True), nullable=False),
+    Column("classification_type", Text, nullable=False, server_default="industry"),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    PrimaryKeyConstraint("source_id", "term_id", name="pk_source_industries"),
+    ForeignKeyConstraint(
+        ["term_id", "classification_type"],
+        ["brand_taxonomy_terms.id", "brand_taxonomy_terms.classification_type"],
+        ondelete="RESTRICT",
+        name="fk_source_industries_term_industry",
+    ),
+    CheckConstraint("classification_type = 'industry'", name="ck_source_industries_industry_only"),
+    Index("ix_source_industries_term_id", "term_id"),
+)
+
+
+class Brand(TimestampMixin, Base):
+    """A brand. Neither name nor domain alone is unique (parent companies, shared domains).
+
+    Hard identity (DB-enforced): (normalized_name, canonical_domain-or-empty) is unique.
+    Everything looser is only reported as a *possible* duplicate; nothing is auto-merged.
+    """
+
+    __tablename__ = "brands"
+    __table_args__ = (
+        CheckConstraint("char_length(name) BETWEEN 1 AND 200", name="ck_brands_name_length"),
+        CheckConstraint("char_length(normalized_name) >= 1", name="ck_brands_normalized_name_nonempty"),
+        CheckConstraint(_in_list("discovery_method", BRAND_DISCOVERY_METHODS), name="ck_brands_discovery_method"),
+        CheckConstraint("country_code ~ '^[A-Z]{2}$'", name="ck_brands_country_code_format"),
+        Index("ix_brands_name", "name"),
+        Index("ix_brands_normalized_name", "normalized_name"),
+        Index("ix_brands_normalized_name_trgm", "normalized_name",
+              postgresql_using="gin", postgresql_ops={"normalized_name": "gin_trgm_ops"}),
+        Index("ix_brands_canonical_domain", "canonical_domain"),
+        Index("uq_brands_identity", "normalized_name", text("COALESCE(canonical_domain, '')"), unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    normalized_name: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    website: Mapped[str | None] = mapped_column(Text)
+    canonical_domain: Mapped[str | None] = mapped_column(Text)
+    logo_url: Mapped[str | None] = mapped_column(Text)
+    country_code: Mapped[str | None] = mapped_column(Text)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    discovery_method: Mapped[str] = mapped_column(Text, nullable=False, server_default="manual")
+
+    aliases: Mapped[list["BrandAlias"]] = relationship(
+        back_populates="brand", cascade="all, delete-orphan", passive_deletes=True,
+        lazy="selectin", order_by="BrandAlias.normalized_alias",
+    )
+    terms: Mapped[list[BrandTaxonomyTerm]] = relationship(
+        secondary=brand_classifications, lazy="selectin", order_by=BrandTaxonomyTerm.sort_order,
+    )
+
+
+class BrandAlias(TimestampMixin, Base):
+    __tablename__ = "brand_aliases"
+    __table_args__ = (
+        UniqueConstraint("brand_id", "normalized_alias", name="uq_brand_aliases_brand_alias"),
+        CheckConstraint("char_length(alias) BETWEEN 1 AND 200", name="ck_brand_aliases_alias_length"),
+        CheckConstraint("char_length(normalized_alias) >= 1", name="ck_brand_aliases_normalized_nonempty"),
+        Index("ix_brand_aliases_normalized_alias", "normalized_alias"),
+        Index("ix_brand_aliases_normalized_alias_trgm", "normalized_alias",
+              postgresql_using="gin", postgresql_ops={"normalized_alias": "gin_trgm_ops"}),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    brand_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("brands.id", ondelete="CASCADE", name="fk_brand_aliases_brand_id_brands"),
+        nullable=False,
+    )
+    alias: Mapped[str] = mapped_column(Text, nullable=False)
+    normalized_alias: Mapped[str] = mapped_column(Text, nullable=False)
+
+    brand: Mapped[Brand] = relationship(back_populates="aliases")
+
+
+class Source(TimestampMixin, Base):
+    """A discovery source that future crawlers/agents may read. Registry only: nothing in
+    this phase fetches these URLs. Identity: (source_type, normalized_source_url)."""
+
+    __tablename__ = "sources"
+    __table_args__ = (
+        UniqueConstraint("source_type", "normalized_source_url", name="uq_sources_type_url"),
+        CheckConstraint("char_length(name) BETWEEN 1 AND 200", name="ck_sources_name_length"),
+        CheckConstraint(_in_list("source_type", SOURCE_TYPES), name="ck_sources_source_type"),
+        CheckConstraint(_in_list("origin", SOURCE_ORIGINS), name="ck_sources_origin"),
+        CheckConstraint("priority BETWEEN 0 AND 100", name="ck_sources_priority_range"),
+        CheckConstraint(f"language ~ '{LANGUAGE_CODE_PATTERN}'", name="ck_sources_language_format"),
+        CheckConstraint("country_code ~ '^[A-Z]{2}$'", name="ck_sources_country_code_format"),
+        Index("ix_sources_source_type", "source_type"),
+        Index("ix_sources_active_priority", "is_active", "priority"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    homepage_url: Mapped[str] = mapped_column(Text, nullable=False)
+    source_type: Mapped[str] = mapped_column(Text, nullable=False)
+    source_url: Mapped[str] = mapped_column(Text, nullable=False)
+    normalized_source_url: Mapped[str] = mapped_column(Text, nullable=False)
+    language: Mapped[str] = mapped_column(Text, nullable=False, server_default="en")
+    country_code: Mapped[str | None] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, server_default="50")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    origin: Mapped[str] = mapped_column(Text, nullable=False, server_default="manual")
+
+    industries: Mapped[list[BrandTaxonomyTerm]] = relationship(
+        secondary=source_industries, lazy="selectin", order_by=BrandTaxonomyTerm.sort_order,
+    )

@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from typing_extensions import Annotated
 
@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     # Only trust X-Forwarded-For when the backend is reachable solely via a trusted proxy.
     trust_proxy_headers: bool = False
 
+    # --- Temporary internal admin API key (X-Admin-API-Key). Unset = admin API disabled. ---
+    admin_api_key: SecretStr | None = None
+
     @field_validator("trusted_origins", mode="before")
     @classmethod
     def _split_origins(cls, value: object) -> object:
@@ -52,6 +55,21 @@ class Settings(BaseSettings):
     def _reject_placeholder_secret(cls, value: str) -> str:
         if value.strip().lower() in _PLACEHOLDER_SECRETS:
             raise ValueError("JWT_SECRET must be a random value (see .env.example)")
+        return value
+
+    @field_validator("admin_api_key", mode="before")
+    @classmethod
+    def _empty_admin_key_is_unset(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("admin_api_key")
+    @classmethod
+    def _strong_admin_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        raw = value.get_secret_value()
+        if len(raw) < 32 or raw.strip().lower() in _PLACEHOLDER_SECRETS or raw.startswith("change-me"):
+            raise ValueError("ADMIN_API_KEY must be a random value of at least 32 characters (see .env.example)")
         return value
 
     @model_validator(mode="after")

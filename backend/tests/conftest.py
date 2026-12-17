@@ -30,6 +30,8 @@ os.environ["AUTH_COOKIE_SECURE"] = "false"  # TestClient talks plain HTTP
 os.environ["TRUSTED_ORIGINS"] = "http://testserver,http://localhost:3000"
 os.environ["AUTH_RATE_LIMIT_MAX"] = "0"  # disabled except in the dedicated test
 os.environ["TRUST_PROXY_HEADERS"] = "false"
+ADMIN_KEY = secrets.token_urlsafe(48)  # random per run; never a real deployment key
+os.environ["ADMIN_API_KEY"] = ADMIN_KEY
 
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
@@ -66,7 +68,11 @@ def _migrated_database() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _clean_state() -> Iterator[None]:
     with get_engine().begin() as conn:
-        conn.execute(text("TRUNCATE creator_profiles, notes, users RESTART IDENTITY CASCADE"))
+        conn.execute(text(
+            "TRUNCATE creator_profiles, notes, users, brand_aliases, brand_classifications, brands, "
+            "source_industries, sources RESTART IDENTITY CASCADE"
+        ))
+        # brand_taxonomy_terms is migration-managed reference data: never truncated.
     limiter.reset()
     yield
 
@@ -112,3 +118,7 @@ def register_and_login(client: TestClient, email: str) -> dict:
 
 def csrf_headers(client: TestClient) -> dict[str, str]:
     return {"X-CSRF-Token": client.cookies.get("si_csrf") or ""}
+
+
+def admin_headers(key: str | None = None) -> dict[str, str]:
+    return {"X-Admin-API-Key": ADMIN_KEY if key is None else key}

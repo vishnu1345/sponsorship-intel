@@ -53,6 +53,9 @@ services:
       # The Next.js proxy forwards client-supplied X-Forwarded-For unchanged, so it is
       # not trusted; see CLAUDE.md > Rate limiting.
       TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
+      # Temporary internal admin key (X-Admin-API-Key). Backend only: never passed to the
+      # frontend. Empty/unset disables the admin API (503). See CLAUDE.md > Admin API key.
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
     ports:
       - "127.0.0.1:${BACKEND_HOST_PORT:-8000}:8000"
     depends_on:
