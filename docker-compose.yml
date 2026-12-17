@@ -1,5 +1,9 @@
 # Local development stack: PostgreSQL 17 + pgvector, FastAPI backend, Next.js frontend.
 # Usage: cp .env.example .env && docker compose up --build
+#
+# This file runs the source baked into the images (used as-is by CI via
+# COMPOSE_FILE=docker-compose.yml). docker-compose.override.yml, which Compose
+# loads automatically for local development, adds source bind mounts for hot reload.
 name: sponsorship-intel
 
 x-db-env: &db-env
@@ -36,9 +40,6 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
     ports:
       - "127.0.0.1:${BACKEND_HOST_PORT:-8000}:8000"
-    volumes:
-      - ./backend/app:/app/app
-      - ./backend/tests:/app/tests
     depends_on:
       postgres:
         condition: service_healthy
@@ -60,11 +61,6 @@ services:
       NEXT_TELEMETRY_DISABLED: "1"
     ports:
       - "127.0.0.1:${FRONTEND_HOST_PORT:-3000}:3000"
-    volumes:
-      - ./frontend:/app
-      # Keep container-built (Linux) node_modules and .next out of the bind mount.
-      - /app/node_modules
-      - /app/.next
     depends_on:
       backend:
         condition: service_healthy

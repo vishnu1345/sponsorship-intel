@@ -20,6 +20,7 @@ No business logic, no paid APIs, no cloud services, no Kubernetes.
 | Image users | Non-root (`app` for backend, `node` for frontend) | Least privilege by default. |
 | Backend image targets | `dev` (adds pytest, `--reload`) and `runtime` (no test tooling) | Compose uses `dev`; CI also builds `runtime` to keep it buildable. |
 | Proxy | Next.js `rewrites()` `/api/:path*` → `${BACKEND_URL}/:path*` | No extra nginx container; `BACKEND_URL` is server-side only. |
+| Source mounts | Only in `docker-compose.override.yml` (auto-loaded locally); CI sets `COMPOSE_FILE=docker-compose.yml` | CI tests the built images. On Linux, bind-mounted source belongs to the host uid, so the non-root container user cannot write `next-env.d.ts` (this broke CI run #1). |
 | Startup ordering | `depends_on: condition: service_healthy` (postgres → backend → frontend) | Waits for real readiness, not just container start. |
 | Postgres health check | `pg_isready -h 127.0.0.1 …` (TCP) | During init scripts the temporary server is socket-only, so TCP readiness means init (incl. pgvector) has finished. |
 | Port publishing | `127.0.0.1:<port>` | Dev services are not exposed on the LAN. |
@@ -84,7 +85,8 @@ sponsorship-intel/
 │   ├── package.json / package-lock.json
 │   └── Dockerfile             # deps / dev targets
 ├── scripts/verify-stack.sh    # bounded readiness + smoke checks (local and CI)
-├── docker-compose.yml
+├── docker-compose.yml           # services; runs source baked into images
+├── docker-compose.override.yml  # local dev only: source bind mounts for hot reload
 ├── .env.example
 ├── CLAUDE.md
 └── README.md
@@ -124,6 +126,9 @@ docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
    target), `up -d`, runs `scripts/verify-stack.sh` (bounded waits, fails on non-200 / non-`ok`),
    runs pytest in the container, prints `ps` + logs on failure, and always runs
    `down --volumes --remove-orphans` on a per-run `COMPOSE_PROJECT_NAME`.
+   It sets `COMPOSE_FILE=docker-compose.yml`, so the dev override (bind mounts) is not used.
+
+To reproduce CI locally: `COMPOSE_FILE=docker-compose.yml docker compose up --build -d && scripts/verify-stack.sh`.
 
 ## Troubleshooting
 
@@ -135,6 +140,7 @@ docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 | Postgres auth fails after changing `.env` | Credentials are fixed at first init. Recreate the volume (`down -v`). |
 | Frontend shows `Backend unreachable: HTTP 500` | Backend not healthy or `BACKEND_URL` wrong. `docker compose ps`, `docker compose logs backend`. |
 | Frontend container fails with missing modules after changing `package.json` | `docker compose build frontend && docker compose up -d --renew-anon-volumes frontend`. |
+| Linux: frontend logs `EACCES: permission denied, open '/app/next-env.d.ts'` and requests hang | Your host uid is not 1000, so the container's `node` user cannot write the bind-mounted `./frontend`. Run without the dev override (`COMPOSE_FILE=docker-compose.yml docker compose up --build -d`, no hot reload), or make `./frontend` writable by uid 1000. |
 | Code changes not picked up | Backend reloads from `./backend/app`; frontend uses Turbopack HMR from `./frontend`. Restart the service if file events are not delivered (some VM/WSL setups). |
 | `Cannot connect to the Docker daemon` | Start Docker Desktop (macOS/Windows) or `sudo systemctl start docker` (Linux). |
 | Windows | Use WSL2 (`wsl --install`) with Docker Desktop's WSL2 backend; keep the repo inside the WSL filesystem. |

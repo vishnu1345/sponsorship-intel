@@ -60,6 +60,8 @@ jobs:
     env:
       # Unique, disposable project so containers/volumes never collide.
       COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ github.run_attempt }}
+      # Test the images as built; skip docker-compose.override.yml (dev bind mounts).
+      COMPOSE_FILE: docker-compose.yml
       TIMEOUT_SECONDS: "180"
     steps:
       - uses: actions/checkout@v7

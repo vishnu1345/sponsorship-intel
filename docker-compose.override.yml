@@ -1,0 +1,19 @@
+# Local development overrides, loaded automatically by `docker compose`.
+# Bind-mounts source for hot reload. CI skips this file (COMPOSE_FILE=docker-compose.yml)
+# and tests the images as built.
+#
+# Linux note: the frontend container runs as uid 1000 (`node`) and must be able to
+# write to ./frontend (Next.js creates next-env.d.ts). If your host uid is not 1000,
+# see CLAUDE.md > Troubleshooting.
+services:
+  backend:
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/tests:/app/tests
+
+  frontend:
+    volumes:
+      - ./frontend:/app
+      # Keep container-built (Linux) node_modules and .next out of the bind mount.
+      - /app/node_modules
+      - /app/.next
