@@ -44,7 +44,7 @@ def configure_logging() -> None:
         stream=sys.stdout,
     )
     # httpx/httpcore log full request URLs (incl. query strings) at INFO/DEBUG: keep them quiet.
-    for noisy in ("httpx", "httpcore"):
+    for noisy in ("httpx", "httpx2", "httpcore"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 

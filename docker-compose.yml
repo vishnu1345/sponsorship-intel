@@ -103,6 +103,47 @@ services:
     stop_grace_period: 60s
     restart: unless-stopped
 
+  article-processor:
+    # Embeddings, duplicate links, entities, brand links, event candidates (local models, CPU).
+    # Independent of rss-worker: it only reads articles the crawler stored.
+    build:
+      context: ./backend
+      target: processor
+    command: ["python", "-m", "app.workers.article_processor"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      # Isolated test database for `pytest` inside this container (incl. the real-model test).
+      TEST_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}_test
+      RUN_MIGRATIONS: "false"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # Set to 1 after the first start has cached the weights to forbid any Hub access.
+      HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
+      EMBEDDING_MODEL_REVISION: ${EMBEDDING_MODEL_REVISION:-1110a243fdf4706b3f48f1d95db1a4f5529b4d41}
+      EMBEDDING_BATCH_SIZE: ${EMBEDDING_BATCH_SIZE:-32}
+      EMBEDDING_DEVICE: ${EMBEDDING_DEVICE:-cpu}
+      SPACY_MODEL: ${SPACY_MODEL:-en_core_web_sm}
+      PROCESSING_BATCH_SIZE: ${PROCESSING_BATCH_SIZE:-32}
+      PROCESSING_INTERVAL_SECONDS: ${PROCESSING_INTERVAL_SECONDS:-300}
+      PROCESSING_MAX_ATTEMPTS: ${PROCESSING_MAX_ATTEMPTS:-3}
+      PROCESSING_RETRY_BACKOFF_SECONDS: ${PROCESSING_RETRY_BACKOFF_SECONDS:-300}
+      PROCESSING_STALE_AFTER_SECONDS: ${PROCESSING_STALE_AFTER_SECONDS:-1800}
+      DUPLICATE_WINDOW_HOURS: ${DUPLICATE_WINDOW_HOURS:-72}
+      DUPLICATE_SIMILARITY_THRESHOLD: ${DUPLICATE_SIMILARITY_THRESHOLD:-0.95}
+      DUPLICATE_MIN_TITLE_WORDS: ${DUPLICATE_MIN_TITLE_WORDS:-4}
+      EVENT_WINDOW_HOURS: ${EVENT_WINDOW_HOURS:-72}
+      EVENT_SIMILARITY_THRESHOLD: ${EVENT_SIMILARITY_THRESHOLD:-0.75}
+    volumes:
+      - model-cache:/models
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    # SIGTERM -> finish the article being persisted, release the rest of the batch.
+    stop_grace_period: 60s
+    restart: unless-stopped
+
   frontend:
     build:
       context: ./frontend
@@ -126,3 +167,4 @@ services:
 
 volumes:
   pgdata:
+  model-cache:   # Hugging Face model weights for article-processor (persisted across rebuilds)

@@ -18,6 +18,14 @@ services:
       - ./backend/app:/app/app
       - ./backend/alembic:/app/alembic
 
+  article-processor:
+    # No auto-reload: `docker compose restart article-processor` after code changes.
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/alembic:/app/alembic
+      - ./backend/tests:/app/tests
+      - model-cache:/models
+
   frontend:
     volumes:
       - ./frontend:/app

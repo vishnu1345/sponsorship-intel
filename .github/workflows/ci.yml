@@ -106,7 +106,10 @@ jobs:
           docker build --target runtime -t sponsorship-intel-backend:runtime ./backend
 
       - name: Start stack
-        run: docker compose up -d
+        # article-processor is built (above) but not started: its first start downloads model
+        # weights from the Hugging Face Hub, and CI must not depend on external services.
+        # Processing logic is covered by deterministic tests (mocked embedder, blank spaCy pipeline).
+        run: docker compose up -d postgres backend frontend rss-worker
 
       - name: Wait for services and run health checks (bounded)
         run: scripts/verify-stack.sh
@@ -128,6 +131,17 @@ jobs:
 
       - name: Run backend tests inside the container (isolated _test database)
         run: docker compose exec -T backend pytest -v -W error
+
+      - name: Article processor image has its pinned local models and a working CLI (offline)
+        run: |
+          docker compose run --rm --no-deps -e HF_HUB_OFFLINE=1 article-processor python -c \
+            "import spacy, sentence_transformers, torch; nlp = spacy.load('en_core_web_sm'); \
+            print('spacy', nlp.meta['version'], 'sentence-transformers', sentence_transformers.__version__, \
+            'torch', torch.__version__, 'cuda', torch.cuda.is_available())"
+          docker compose run --rm --no-deps article-processor python -m app.workers.article_processor --help
+          docker compose run --rm --no-deps article-processor \
+            pytest -v -W error tests/test_processing_units.py tests/test_processing_pipeline.py \
+            tests/test_article_processor_worker.py
 
       - uses: actions/setup-node@v7
         with:

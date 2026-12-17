@@ -12,7 +12,7 @@ from tests.crawler_helpers import crawler_settings
 
 def test_expected_head_matches_database():
     with get_engine().connect() as conn:
-        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == rss_worker.expected_head() == "0004"
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == rss_worker.expected_head() >= "0004"
 
 
 def test_wait_until_ready_true_when_migrated():

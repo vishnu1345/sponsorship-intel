@@ -13,6 +13,7 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     DateTime,
+    Float,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -24,6 +25,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -316,6 +318,13 @@ class Article(Base):
         Index("ix_articles_published_at", "published_at"),
         Index("ix_articles_fetched_at", "fetched_at"),
         Index("ix_articles_content_hash", "content_hash"),
+        # Phase 6 article processing state
+        CheckConstraint(_in_list("processing_status", ("pending", "processing", "completed", "failed")),
+                        name="ck_articles_processing_status"),
+        CheckConstraint("processing_attempts >= 0", name="ck_articles_processing_attempts_nonneg"),
+        Index("ix_articles_processing_queue", "processing_status", text("COALESCE(published_at, fetched_at)")),
+        Index("ix_articles_effective_at", text("COALESCE(published_at, fetched_at)")),
+        Index("ix_articles_normalized_title", "normalized_title"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -332,6 +341,15 @@ class Article(Base):
     content_hash: Mapped[str | None] = mapped_column(Text)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    # --- processing state (Phase 6; the crawler never sets these: server defaults apply) ---
+    processing_status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    processing_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    processing_claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    processing_error: Mapped[str | None] = mapped_column(Text)
+    processing_version: Mapped[str | None] = mapped_column(Text)
+    normalized_title: Mapped[str | None] = mapped_column(Text)  # app.normalization.normalize_name(title)
 
 
 class SourceCrawlState(Base):
@@ -386,3 +404,201 @@ class CrawlRun(Base):
     duplicates_skipped: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     invalid_entries: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     error_message: Mapped[str | None] = mapped_column(Text)
+
+
+
+# =============================================================================================
+# Phase 6: article processing (embeddings, duplicate links, entities, brand links, event
+# candidates). Shared platform data: no user_id anywhere.
+# =============================================================================================
+
+EMBEDDING_DIMENSIONS = 384
+DUPLICATE_MATCH_TYPES = ("exact_content", "exact_title", "semantic_candidate")
+ENTITY_TYPES = ("organization", "product", "brand")
+ENTITY_SOURCE_FIELDS = ("title", "summary")
+EXTRACTION_METHODS = ("spacy_ner", "known_brand_matcher")
+ENTITY_RESOLUTIONS = ("linked", "ambiguous", "unresolved")
+BRAND_LINK_METHODS = ("exact_name", "alias")
+EVENT_STATUSES = ("candidate",)
+
+
+class ArticleEmbedding(Base):
+    """One embedding per (article, model, revision). Vectors from different models/revisions
+    are never compared (every similarity query filters on model_name + model_revision)."""
+
+    __tablename__ = "article_embeddings"
+    __table_args__ = (
+        UniqueConstraint("article_id", "model_name", "model_revision", name="uq_article_embeddings_article_model"),
+        CheckConstraint(f"dimensions = {EMBEDDING_DIMENSIONS}", name="ck_article_embeddings_dimensions"),
+        CheckConstraint("input_hash ~ '^[0-9a-f]{64}$'", name="ck_article_embeddings_input_hash_format"),
+        Index("ix_article_embeddings_model", "model_name", "model_revision"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    article_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("articles.id", ondelete="CASCADE", name="fk_article_embeddings_article_id_articles"),
+        nullable=False,
+    )
+    model_name: Mapped[str] = mapped_column(Text, nullable=False)
+    model_revision: Mapped[str] = mapped_column(Text, nullable=False)
+    dimensions: Mapped[int] = mapped_column(Integer, nullable=False)
+    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIMENSIONS), nullable=False)
+    input_hash: Mapped[str] = mapped_column(Text, nullable=False)  # sha256(model, revision, exact input text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class ArticleDuplicateLink(Base):
+    """Non-destructive duplicate relationship. article_id = the article whose processing found
+    the match; related_article_id = the earlier-processed article. One row per unordered pair
+    (strongest match type wins); self-links impossible."""
+
+    __tablename__ = "article_duplicate_links"
+    __table_args__ = (
+        CheckConstraint("article_id <> related_article_id", name="ck_article_duplicate_links_no_self"),
+        CheckConstraint(_in_list("match_type", DUPLICATE_MATCH_TYPES), name="ck_article_duplicate_links_match_type"),
+        CheckConstraint("similarity_score IS NULL OR (similarity_score >= -1 AND similarity_score <= 1.000001)",
+                        name="ck_article_duplicate_links_score_range"),
+        Index("uq_article_duplicate_links_pair", text("LEAST(article_id, related_article_id)"),
+              text("GREATEST(article_id, related_article_id)"), unique=True),
+        Index("ix_article_duplicate_links_related", "related_article_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    article_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("articles.id", ondelete="CASCADE", name="fk_article_duplicate_links_article_id"),
+        nullable=False,
+    )
+    related_article_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("articles.id", ondelete="CASCADE", name="fk_article_duplicate_links_related_id"),
+        nullable=False,
+    )
+    match_type: Mapped[str] = mapped_column(Text, nullable=False)
+    similarity_score: Mapped[float | None] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class ArticleEntity(Base):
+    """An entity mention in an article's normalized title or summary. Offsets index into that
+    stored field, so `field[start_offset:end_offset] == name`. No confidence column: neither
+    spaCy's NER nor the phrase matcher yields calibrated probabilities."""
+
+    __tablename__ = "article_entities"
+    __table_args__ = (
+        CheckConstraint(_in_list("entity_type", ENTITY_TYPES), name="ck_article_entities_type"),
+        CheckConstraint(_in_list("source_field", ENTITY_SOURCE_FIELDS), name="ck_article_entities_source_field"),
+        CheckConstraint(_in_list("extraction_method", EXTRACTION_METHODS), name="ck_article_entities_method"),
+        CheckConstraint(_in_list("resolution", ENTITY_RESOLUTIONS), name="ck_article_entities_resolution"),
+        CheckConstraint("start_offset IS NULL OR (start_offset >= 0 AND end_offset > start_offset)",
+                        name="ck_article_entities_offsets"),
+        CheckConstraint("(resolution = 'linked') = (brand_id IS NOT NULL)", name="ck_article_entities_linked_brand"),
+        CheckConstraint("(resolution = 'ambiguous') = (candidate_brand_ids IS NOT NULL)",
+                        name="ck_article_entities_ambiguous_candidates"),
+        UniqueConstraint("article_id", "source_field", "start_offset", "end_offset", "extraction_method", "entity_type",
+                         name="uq_article_entities_mention", postgresql_nulls_not_distinct=True),
+        Index("ix_article_entities_normalized_name", "normalized_name"),
+        Index("ix_article_entities_brand_id", "brand_id"),
+        Index("ix_article_entities_resolution", "resolution"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    article_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("articles.id", ondelete="CASCADE", name="fk_article_entities_article_id_articles"),
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    normalized_name: Mapped[str] = mapped_column(Text, nullable=False)
+    entity_type: Mapped[str] = mapped_column(Text, nullable=False)
+    spacy_label: Mapped[str | None] = mapped_column(Text)  # raw NER label (ORG, PRODUCT); NULL for the matcher
+    source_field: Mapped[str] = mapped_column(Text, nullable=False)
+    start_offset: Mapped[int | None] = mapped_column(Integer)
+    end_offset: Mapped[int | None] = mapped_column(Integer)
+    extraction_method: Mapped[str] = mapped_column(Text, nullable=False)
+    resolution: Mapped[str] = mapped_column(Text, nullable=False)
+    brand_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("brands.id", ondelete="RESTRICT", name="fk_article_entities_brand_id_brands"),
+    )
+    candidate_brand_ids: Mapped[list[uuid.UUID] | None] = mapped_column(ARRAY(UUID(as_uuid=True)))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class ArticleBrand(Base):
+    """Article <-> brand (many-to-many). evidence_entity_id points at the mention that caused
+    the link (NOT NULL, cascades with it), so every link is traceable to article text."""
+
+    __tablename__ = "article_brands"
+    __table_args__ = (
+        UniqueConstraint("article_id", "brand_id", name="uq_article_brands_article_brand"),
+        CheckConstraint(_in_list("link_method", BRAND_LINK_METHODS), name="ck_article_brands_link_method"),
+        Index("ix_article_brands_brand_id", "brand_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    article_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("articles.id", ondelete="CASCADE", name="fk_article_brands_article_id_articles"),
+        nullable=False,
+    )
+    brand_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("brands.id", ondelete="RESTRICT", name="fk_article_brands_brand_id_brands"),
+        nullable=False,
+    )
+    link_method: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_entity_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("article_entities.id", ondelete="CASCADE", name="fk_article_brands_evidence_entity_id"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class Event(TimestampMixin, Base):
+    """Event CANDIDATE: >= 2 articles about one brand that look like the same announcement.
+    Not verified; not a sponsorship opportunity. name/description are copied verbatim from
+    the representative article (no generated text)."""
+
+    __tablename__ = "events"
+    __table_args__ = (
+        CheckConstraint(_in_list("status", EVENT_STATUSES), name="ck_events_status"),
+        CheckConstraint("last_seen_at >= first_seen_at", name="ck_events_seen_order"),
+        UniqueConstraint("id", "brand_id", name="uq_events_id_brand"),  # composite FK target
+        Index("ix_events_brand_first_seen", "brand_id", "first_seen_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    brand_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("brands.id", ondelete="RESTRICT", name="fk_events_brand_id_brands"), nullable=False,
+    )
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="candidate")
+    representative_article_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("articles.id", ondelete="RESTRICT", name="fk_events_representative_article_id"),
+        nullable=False,
+    )
+    embedding_model: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding_model_revision: Mapped[str] = mapped_column(Text, nullable=False)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class EventArticle(Base):
+    """Supporting article of an event. brand_id is denormalized (composite FK to events) so an
+    article can support at most one event per brand."""
+
+    __tablename__ = "event_articles"
+    __table_args__ = (
+        PrimaryKeyConstraint("event_id", "article_id", name="pk_event_articles"),
+        UniqueConstraint("brand_id", "article_id", name="uq_event_articles_brand_article"),
+        ForeignKeyConstraint(["event_id", "brand_id"], ["events.id", "events.brand_id"], ondelete="CASCADE",
+                             name="fk_event_articles_event_brand"),
+        Index("ix_event_articles_article_id", "article_id"),
+    )
+
+    event_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    article_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("articles.id", ondelete="CASCADE", name="fk_event_articles_article_id"),
+        nullable=False,
+    )
+    brand_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    is_representative: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    similarity_to_representative: Mapped[float | None] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

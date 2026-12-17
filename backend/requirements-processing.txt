@@ -1,0 +1,10 @@
+# Article processing worker (Docker target `processor`). Installed on top of requirements-dev.txt.
+# torch is installed separately from the CPU-only index first (see Dockerfile):
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0
+sentence-transformers==6.3.0     # local embeddings (Apache-2.0)
+transformers==5.27.1
+tokenizers==0.23.3
+safetensors==0.8.0
+huggingface-hub==2.8.0
+# spaCy English pipeline (MIT), pinned by version and SHA-256.
+en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl#sha256=1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85

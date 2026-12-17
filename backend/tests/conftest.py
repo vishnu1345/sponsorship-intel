@@ -70,7 +70,9 @@ def _clean_state() -> Iterator[None]:
     with get_engine().begin() as conn:
         conn.execute(text(
             "TRUNCATE creator_profiles, notes, users, brand_aliases, brand_classifications, brands, "
-            "source_industries, articles, crawl_runs, source_crawl_state, sources RESTART IDENTITY CASCADE"
+            "source_industries, articles, crawl_runs, source_crawl_state, sources, article_embeddings, "
+            "article_duplicate_links, article_entities, article_brands, events, event_articles "
+            "RESTART IDENTITY CASCADE"
         ))
         # brand_taxonomy_terms is migration-managed reference data: never truncated.
     limiter.reset()

@@ -12,3 +12,5 @@ pycountry==26.2.16               # ISO 3166 country / ISO 639 language code vali
 httpx==0.29.0                    # RSS crawler HTTP client (SSRF-pinned transport, see app/crawler/http.py)
 feedparser==6.0.14               # RSS / Atom parsing (fed bytes only; never fetches by itself)
 beautifulsoup4==4.15.0           # HTML stripping for article titles/summaries (stdlib html.parser backend)
+pgvector==0.5.1                  # SQLAlchemy Vector type for article embeddings (pgvector extension)
+numpy==2.5.5                     # required by pgvector; pinned for reproducibility

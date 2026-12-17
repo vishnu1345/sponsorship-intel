@@ -4,7 +4,7 @@ Foundation for the Sponsorship Intel SaaS: a **Next.js (App Router, TypeScript)*
 a **FastAPI (Python 3.12)** backend and **PostgreSQL 17 + pgvector**, all run locally with
 Docker Compose. Only free, open-source tooling is used.
 
-> Status: Phase 5. Email/password auth (Argon2id, JWT in HttpOnly cookies, CSRF protection),
+> Status: Phase 6. Email/password auth (Argon2id, JWT in HttpOnly cookies, CSRF protection),
 > per-user tenant isolation, and **creator onboarding** (profile, categories, terms acceptance).
 > Instagram details are **self-reported and unverified**: there is no Instagram integration yet (the Basic
 > Display API is discontinued; a future phase will use Meta's official APIs for Business/Creator accounts).
@@ -14,7 +14,13 @@ Docker Compose. Only free, open-source tooling is used.
 > crawls or fetches the registered URLs yet.
 > Phase 5 adds a deterministic **RSS crawl pipeline**: an `rss-worker` container fetches active RSS sources on a
 > schedule (SSRF-pinned HTTPS, robots.txt, conditional GET, retries with backoff) and stores normalized,
-> de-duplicated `articles` with per-run history. No AI, scraping, brand extraction or matching yet.
+> de-duplicated `articles` with per-run history.
+> Phase 6 adds **article processing** in a separate `article-processor` container, using **local open-source models only**
+> (no paid or remote inference): sentence-transformers embeddings (all-MiniLM-L6-v2, 384-d) stored in pgvector,
+> exact / title / semantic duplicate *candidates* (non-destructive links), spaCy entity extraction plus conservative
+> known-brand matching, many-to-many article→brand links with evidence offsets, and basic **event candidates**
+> (unverified groupings of articles about the same brand announcement). No LLMs, research agents,
+> sponsorship classification, scoring, matching or outreach.
 
 ## Quick start
 
@@ -29,6 +35,9 @@ scripts/verify-stack.sh       # bounded readiness + smoke checks
 docker compose exec backend python -m app.seed   # example brands + sources (idempotent, re-runnable)
 # The rss-worker crawls active RSS sources at start and every 30 min; to crawl now:
 docker compose exec rss-worker python -m app.workers.rss_worker --once --force
+# The article-processor downloads its model weights (~90 MB) into the model-cache volume on first start,
+# then processes pending articles every 5 min; to process now:
+docker compose exec article-processor python -m app.workers.article_processor --once
 python3 scripts/e2e_auth.py   # optional: end-to-end auth checks through the Next.js proxy
 ```
 
@@ -40,8 +49,10 @@ to the dashboard once onboarding is complete.
 ## Tests
 
 ```bash
-docker compose exec backend pytest -v            # isolated <POSTGRES_DB>_test database (incl. crawler tests;
-                                                 # mocked HTTP, external network blocked)
+docker compose exec backend pytest -v            # isolated <POSTGRES_DB>_test database (incl. crawler and
+                                                 # processing tests; mocked HTTP and embedder, no network)
+docker compose exec article-processor env RUN_MODEL_TESTS=1 pytest -v tests/test_processing_models.py
+                                                 # opt-in: real local models on synthetic fixtures
 cd frontend && npm run typecheck && npm run lint && npm test && npm run build   # npm test = Vitest
 cd frontend && npx playwright install chromium && npm run test:e2e              # browser flow (stack running)
 set -a; . ./.env; set +a; python3 scripts/e2e_registry.py   # registry checks (after the seed)
@@ -81,6 +92,18 @@ docker compose exec postgres psql -U sponsorship -d sponsorship_intel -c \
   "SELECT s.name, r.started_at, r.status, r.http_status, r.articles_inserted, r.duplicates_skipped
    FROM crawl_runs r JOIN sources s ON s.id = r.source_id ORDER BY r.started_at DESC LIMIT 10;"
 ```
+
+### Article processing: what was derived
+
+```bash
+docker compose logs -f article-processor
+docker compose exec postgres psql -U sponsorship -d sponsorship_intel -c \
+  "SELECT processing_status, count(*) FROM articles GROUP BY 1;" -c \
+  "SELECT name, entity_type, resolution, count(*) FROM article_entities GROUP BY 1,2,3 ORDER BY 4 DESC LIMIT 15;"
+```
+
+Embedding/duplicate thresholds and event grouping are **experimental**: event candidates are not verified
+events and not sponsorship opportunities. See CLAUDE.md "Phase 6" for the pipeline, schema, SQL and limits.
 
 ### Admin API example
 
