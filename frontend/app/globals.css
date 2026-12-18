@@ -315,3 +315,9 @@ a.compact-title:hover { text-decoration: underline; }
   .opp-score { align-items: flex-start; }
   .metric-value { font-size: 1.6rem; }
 }
+
+/* Phase 15C admin intelligence views */
+button.link-button { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; text-align: left; font: inherit; }
+.health-badge { display: inline-block; padding: 0 0.4rem; border-radius: 0.4rem; font-size: 0.85em; border: 1px solid currentColor; }
+.health-badge[data-state="failing"], .health-badge[data-state="rate_limited"] { color: #b42318; }
+.health-badge[data-state="ok"] { color: #067647; }

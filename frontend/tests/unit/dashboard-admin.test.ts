@@ -31,7 +31,8 @@ describe("job polling", () => {
   });
   it("is bounded", () => expect(shouldKeepPolling(job("running"), MAX_POLLS)).toBe(false));
   it("knows active states", () => { expect(isActive(job("queued"))).toBe(true); expect(isActive(job("failed"))).toBe(false); });
-  it("labels both job kinds", () => expect(Object.keys(JOB_LABELS).sort()).toEqual(["crawl", "rescore"]));
+  it("labels every job kind the backend accepts", () => expect(Object.keys(JOB_LABELS).sort()).toEqual(
+    ["brand_discovery", "content_fetch", "crawl", "event_signals", "rescore", "research_plan"]));
 });
 
 describe("admin form helpers", () => {

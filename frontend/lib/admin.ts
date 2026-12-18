@@ -2,7 +2,7 @@
 
 export type Job = {
   id: string;
-  kind: "crawl" | "rescore";
+  kind: "crawl" | "rescore" | "brand_discovery" | "event_signals" | "content_fetch" | "research_plan";
   status: "queued" | "running" | "succeeded" | "failed";
   params: Record<string, unknown>;
   result: Record<string, unknown> | null;
@@ -19,6 +19,10 @@ export type Paged<T> = { items: T[]; total: number; page: number; page_size: num
 export const JOB_LABELS: Record<Job["kind"], { title: string; description: string }> = {
   crawl: { title: "Crawl RSS sources", description: "Runs one crawl cycle over the sources that are due. Respects robots.txt and per-source limits." },
   rescore: { title: "Re-score opportunities", description: "Runs one full matching pass for all creators and updates their ranked opportunities." },
+  brand_discovery: { title: "Brand discovery", description: "Evaluates new brand candidates from recent articles (also runs automatically)." },
+  event_signals: { title: "Event signals", description: "Classifies new articles and re-evaluates event eligibility (also runs automatically)." },
+  content_fetch: { title: "Fetch article text", description: "Retrieves full text for recent articles where the publisher allows it (also runs after every crawl)." },
+  research_plan: { title: "Plan research", description: "Plans research tasks now from pending events, brand gaps and creator demand (also runs hourly)." },
 };
 
 export const isActive = (j: Pick<Job, "status">) => j.status === "queued" || j.status === "running";

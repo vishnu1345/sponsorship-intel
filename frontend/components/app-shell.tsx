@@ -23,6 +23,9 @@ const ADMIN_NAV: NavItem[] = [
   { href: "/admin", label: "Overview", exact: true },
   { href: "/admin/brands", label: "Brands" },
   { href: "/admin/sources", label: "Sources" },
+  { href: "/admin/signals", label: "Signals" },
+  { href: "/admin/research", label: "Research" },
+  { href: "/admin/health", label: "Source health" },
   { href: "/admin/jobs", label: "Jobs" },
   { href: "/dashboard", label: "← Creator view", exact: true },
 ];
