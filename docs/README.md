@@ -17,6 +17,7 @@
 | phases/phase-10-research-crm.md | Opportunity pages, brand contacts, manual CRM |
 | phases/phase-11-digests-notifications.md | Digests, in-app notifications, email outbox/delivery, unsubscribe |
 | phases/phase-13-feedback-outcomes.md | Relevance feedback, outcomes, reasons, private notes, score snapshots |
+| CODEBASE_GUIDE.md | Maintainer map: structure, request path, auth, data flows, workers, how to extend, commands |
 | PHASE_16_PLAN.md | Planned (not started): automated brand discovery → events → leads; diagnosis, integration points, acceptance criteria |
 | phases/phase-14-frontend-admin.md | App shell, creator dashboard, read state, admin role/audit, admin console, async admin jobs |
 | FEEDBACK_LEARNING.md | How feedback could support offline evaluation / tuning later (design notes only) |
