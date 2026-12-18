@@ -58,7 +58,8 @@ Browser ──► frontend:3000  (Next.js)
               ▼
             backend:8000   (FastAPI)  ── DATABASE_URL ──►  postgres:5432 (PostgreSQL 17 + pgvector)
                                                                  ▲
-            rss-worker     (python -m app.workers.rss_worker) ───┤   ──► public RSS feeds (HTTPS, SSRF-pinned)
+            rss-worker     (python -m app.workers.rss_worker) ───┤   ──► public RSS feeds / news sitemaps / full text (HTTPS, SSRF-pinned, robots.txt)
+            research-worker (python -m app.workers.research_worker) ─────┤  ──► searxng:8080 (profile search, internal only) + SSRF-safe page fetches
             article-processor (python -m app.workers.article_processor) ─┤  local models (model-cache volume)
             discovery-agent (manual, profile agent) ─────────────────────┤  ──► ollama:11434 (profile llm, internal only)
             matching-worker (python -m app.workers.matching_worker) ─────┤  ──► article-processor:8001/embed-documents
@@ -147,7 +148,12 @@ Copy `.env.example` → `.env` (git-ignored). Compose refuses to start if the DB
 | `JOB_POLL_SECONDS` | rss-worker, matching-worker, article-processor | `5` | How often the worker loop checks the `admin_jobs` queue (clamped 1–60). |
 | `OLLAMA_BASE_URL` / `OLLAMA_MODEL` / `OLLAMA_NUM_CTX` | discovery-agent (base URL/model also article-processor) | `http://ollama:11434` / `qwen3:1.7b` / `8192` | Operator configuration, never model input. |
 | `LLM_TIMEOUT_SECONDS` | discovery-agent | `120` | Per model call (also capped by the remaining run time). |
-| `SEARCH_PROVIDER` / `SEARXNG_BASE_URL` | discovery-agent, article-processor (website verification) | `disabled` / empty | `searxng` only against an instance you operate or may use (JSON enabled). |
+| `SEARCH_PROVIDER` / `SEARXNG_BASE_URL` | discovery-agent, article-processor (website verification), research-worker | `disabled` / empty | `searxng` only against an instance you operate or may use (JSON enabled); Compose ships one (`--profile search`, `http://searxng:8080`). |
+| `SEARXNG_SECRET` / `SEARXNG_IMAGE_TAG` | searxng | empty / `2026.12.18-f1f69fe65` | Random per deployment (required when the service runs); pinned image. |
+| `SEARCH_MAX_ATTEMPTS` / `SEARCH_MIN_INTERVAL_SECONDS` / `SEARCH_CACHE_TTL_HOURS` | research-worker | `2` / `2` / `24` | Transient-error retries (429 never retried), query spacing, result cache in `inference_cache`. |
+| `CONTENT_FETCH_ENABLED` / `CONTENT_FETCH_BATCH` / `CONTENT_MAX_AGE_DAYS` / `CONTENT_MAX_ATTEMPTS` / `CONTENT_RETRY_BACKOFF_SECONDS` | rss-worker | `true` / `15` / `21` / `3` / `3600` | Phase 15C full-text enrichment after each crawl (robots.txt, SSRF-safe, paywalled text never stored). |
+| `RESEARCH_ENABLED` / `RESEARCH_INTERVAL_SECONDS` / `RESEARCH_PLAN_INTERVAL_SECONDS` / `RESEARCH_TASKS_PER_CYCLE` | research-worker | `true` / `900` / `3600` / `4` | Phase 15C continuous research: planner + leased task queue. |
+| `RESEARCH_AGENT_PROVIDER` | research-worker | `off` | `ollama`: bounded discovery-agent follow-up when a workflow finds nothing. |
 | `BRAND_DISCOVERY_ENABLED` | article-processor | `true` | Phase 15A continuous brand discovery after each processing cycle. |
 | `BRAND_DISCOVERY_MIN_REGISTER_SCORE` / `BRAND_DISCOVERY_MIN_SCORE_SHORT_NAMES` | article-processor | `4` / `5` | Rule points (not probabilities); part of the versioned policy (`bd1-…`), changing them re-queues evaluated candidates. |
 | `BRAND_DISCOVERY_EVALUATE_BATCH` / `BRAND_DISCOVERY_RELINK_BATCH` | article-processor | `200` / `200` | Bounded work per cycle (candidates / articles). |

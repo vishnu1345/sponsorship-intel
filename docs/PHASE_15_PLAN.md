@@ -2,7 +2,8 @@
 
 Renumbered 2026-12-18: this plan was "Phase 15A–C" and is now **Phase 15A–C**; privacy and security hardening moved to
 Phase 16. Status: **15A done** (see [phases/phase-15a-brand-discovery.md](phases/phase-15a-brand-discovery.md)), **15B done**
-(see [phases/phase-15b-signals-events-eligibility.md](phases/phase-15b-signals-events-eligibility.md)); 15C planned, not started. Sections 1–2 are the original read-only diagnosis (2026-12-18, before 15A).
+(see [phases/phase-15b-signals-events-eligibility.md](phases/phase-15b-signals-events-eligibility.md)), **15C done**
+(see [phases/phase-15c-research-sources-quality.md](phases/phase-15c-research-sources-quality.md)). Sections 1–2 are the original read-only diagnosis (2026-12-18, before 15A).
 Goal: previously unknown brands and sponsorship opportunities are found, verified and made eligible for creator matching without a
 manually maintained brand registry or per-event approval.
 

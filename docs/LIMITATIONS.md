@@ -95,6 +95,16 @@ _Moved verbatim from the former CLAUDE.md._
     a semantic diff; creators in the `contacted`/`awaiting_reply`/`interested` CRM stages are deliberately not re-notified.
   - **Operations:** no retention for digests/notifications/deliveries; a single poll tick (default 60 s) bounds delivery
     precision; no metrics/alerting beyond logs and the delivery tables; timezone names come from the platform tz database.
+- **Research, sources, quality (Phase 15C, phase-15c):**
+  - Signal/audience/relevance cues are English lexicons; passive ambassador phrasing, "co-branded campaign" and
+    first-product launches are missed; multilingual articles are not classified. Measured only on a synthetic,
+    author-labelled 62-case dataset; live precision/recall is unmeasured.
+  - Search depends on public engines behind the private SearXNG, which may block or rate-limit automated queries;
+    results vary. Pages without machine-readable dates, or that return 403/429, are skipped.
+  - Full text only where robots.txt allows and the page is not marked paywalled; extraction is JSON-LD /
+    `<article>` heuristics.
+  - Auto-merge is deliberately conservative (dataset recall 0.4); most duplicates wait for admin review.
+  - Without creator embeddings, the rationale requirement leaves few leads (compatibility recall 0.33 on the dataset).
 - **Signals, events, eligibility (Phase 15B, phase-15b):**
   - Deterministic English rules over title + summary only (no full text); recall is unmeasured and precision was only
     read manually on a small sample. Policy thresholds and evidence-confidence bands are uncalibrated.

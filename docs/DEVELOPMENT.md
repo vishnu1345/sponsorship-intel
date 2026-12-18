@@ -93,6 +93,11 @@ docker compose exec article-processor python -m app.signals events --status cand
 docker compose exec article-processor python -m app.signals run [--reclassify]
 docker compose exec backend pytest -q tests/test_signals.py
 docker compose exec article-processor python -m tests.signals_live_check   # isolated <db>_sig_live_test, real models
+# Research / search / quality (see phase-15c)
+docker compose --profile search up -d searxng          # private SearXNG; then SEARCH_PROVIDER=searxng, SEARXNG_BASE_URL=http://searxng:8080
+docker compose exec research-worker python -m app.workers.research_worker --once
+docker compose exec backend python -m app.evaluation.quality [--json]
+docker compose exec backend pytest -q tests/test_phase15c.py tests/test_evaluation_quality.py
 
 # Discovery agent (see "Phase 7"; manual only)
 docker compose --profile llm up -d ollama && docker compose exec ollama ollama pull qwen3:1.7b
