@@ -86,6 +86,13 @@ docker compose exec article-processor python -m app.brand_discovery preview --li
 docker compose exec article-processor python -m app.brand_discovery run [--reconsider]
 docker compose exec backend pytest -q tests/test_brand_discovery.py
 docker compose exec article-processor python -m tests.brand_discovery_live_check   # isolated <db>_bd_live_test, real models
+# Signals / events / eligibility (see phase-15b): runs automatically after brand discovery
+docker compose exec article-processor python -m app.signals status
+docker compose exec article-processor python -m app.signals signals --type product_launch --limit 20
+docker compose exec article-processor python -m app.signals events --status candidate
+docker compose exec article-processor python -m app.signals run [--reclassify]
+docker compose exec backend pytest -q tests/test_signals.py
+docker compose exec article-processor python -m tests.signals_live_check   # isolated <db>_sig_live_test, real models
 
 # Discovery agent (see "Phase 7"; manual only)
 docker compose --profile llm up -d ollama && docker compose exec ollama ollama pull qwen3:1.7b

@@ -1,8 +1,8 @@
 # Phase 15 plan: automated brand discovery to lead pipeline
 
 Renumbered 2026-12-18: this plan was "Phase 15A–C" and is now **Phase 15A–C**; privacy and security hardening moved to
-Phase 16. Status: **15A done** (see [phases/phase-15a-brand-discovery.md](phases/phase-15a-brand-discovery.md));
-15B and 15C planned, not started. Sections 1–2 are the original read-only diagnosis (2026-12-18, before 15A).
+Phase 16. Status: **15A done** (see [phases/phase-15a-brand-discovery.md](phases/phase-15a-brand-discovery.md)), **15B done**
+(see [phases/phase-15b-signals-events-eligibility.md](phases/phase-15b-signals-events-eligibility.md)); 15C planned, not started. Sections 1–2 are the original read-only diagnosis (2026-12-18, before 15A).
 Goal: previously unknown brands and sponsorship opportunities are found, verified and made eligible for creator matching without a
 manually maintained brand registry or per-event approval.
 
@@ -56,6 +56,7 @@ Entity rows carry: article_id, name, normalized_name, entity_type, spacy_label, 
 - Admin UI: candidate list with approve/reject/override (audited) for the low-confidence band; auto-register above a documented threshold.
 
 ### 15B: signal classification, single-source events, auto eligibility
+_Done; as built, provisional brands may qualify when named in their evidence, and a moderate signal needs independent corroboration (see the phase doc)._
 - Classify articles per linked brand into `agents/signals.py: SIGNAL_TYPES` using rules + local model fallback with Pydantic-validated output and quoted evidence (reuse Phase 12 validation pattern); store type, evidence quote/offsets, method, confidence band.
 - Allow single-article events when the signal is strong (explicit campaign/launch/ambassador/collaboration phrase) while keeping the ≥2 rule for weak signals; keep `assign_event` grouping for dedupe.
 - Eligibility policy: auto-set `events.status='accepted'` (`review_notes` = auto policy version, new `origin`/`review_source` field) only when brand is verified/active, evidence quote verified verbatim, signal strong, source reputable; everything else stays `candidate` for manual review. Never auto-set `creator_collaboration_confirmed`. Keep manual override/reject in `matching/review.py` and admin UI; audit.

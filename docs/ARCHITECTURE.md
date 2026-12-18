@@ -152,6 +152,12 @@ Copy `.env.example` → `.env` (git-ignored). Compose refuses to start if the DB
 | `BRAND_DISCOVERY_MIN_REGISTER_SCORE` / `BRAND_DISCOVERY_MIN_SCORE_SHORT_NAMES` | article-processor | `4` / `5` | Rule points (not probabilities); part of the versioned policy (`bd1-…`), changing them re-queues evaluated candidates. |
 | `BRAND_DISCOVERY_EVALUATE_BATCH` / `BRAND_DISCOVERY_RELINK_BATCH` | article-processor | `200` / `200` | Bounded work per cycle (candidates / articles). |
 | `BRAND_ENRICHMENT_LLM_PROVIDER` / `BRAND_ENRICHMENT_LLM_MAX_CALLS` | article-processor | `off` (Compose: `ollama`) / `3` | Local LLM only for industries the rules cannot decide; per-cycle cap, cached. |
+| `SIGNALS_ENABLED` | article-processor | `true` | Phase 15B signal classification, single-source events and automatic eligibility after each cycle. |
+| `SIGNALS_MODERATE_MIN_STORIES` / `SIGNALS_MAX_EVIDENCE_AGE_DAYS` | article-processor | `2` / `45` | Eligibility policy (versioned `sp1-…`); changing them re-evaluates non-manual events. |
+| `SIGNALS_CLASSIFY_BATCH` / `SIGNALS_EVALUATE_BATCH` | article-processor | `300` / `200` | Bounded pairs / events per cycle. |
+| `SIGNALS_MAX_ATTEMPTS` / `SIGNALS_RETRY_BACKOFF_SECONDS` / `SIGNALS_REEVALUATE_HOURS` | article-processor | `5` / `300` / `12` | Per-pair retries; periodic re-check of accepted events (expiry, staleness). |
+| `SIGNALS_LLM_PROVIDER` / `SIGNALS_LLM_MAX_CALLS` / `SIGNALS_LLM_TIMEOUT_SECONDS` / `SIGNALS_LLM_MAX_ATTEMPTS` / `SIGNALS_LLM_NUM_CTX` | article-processor | `off` (Compose: `ollama`) / `3` / `90` / `2` / `2048` | Local LLM only for uncertain pairs; validated, verbatim-quote, cached. |
+| `SIGNALS_TRIGGER_RESCORE` | article-processor | `true` | Queue one `rescore` job when the accepted event set changes. |
 | `BRAND_WEBSITE_CHECKS_PER_CYCLE` | article-processor | `5` | Website verification needs `SEARCH_PROVIDER=searxng`; otherwise recorded as `unavailable`. |
 | `AGENT_MAX_ITERATIONS` / `AGENT_MAX_TOOL_CALLS` | discovery-agent | `12` / `20` | Enforced in code. |
 | `AGENT_MAX_SEARCH_CALLS` / `AGENT_MAX_RSS_CALLS` / `AGENT_MAX_WEBPAGE_FETCHES` | discovery-agent | `3` / `5` / `5` | Failed calls count. |

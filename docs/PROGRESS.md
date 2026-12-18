@@ -20,16 +20,17 @@ Keep this file short and current: update it whenever a phase lands or a decision
 | 13 | Creator feedback: relevance (incl. unsure) and opportunity outcomes with reasons, private notes, history and score snapshots; contextual prompts | phase-13 |
 | 14 | App shell + creator dashboard/relationships/settings, persistent read state; session admin role (CLI-provisioned) with audit log; admin brand/source console; async crawl/re-score jobs | phase-14 |
 | 15A | Continuous brand discovery in `article-processor`: candidates from unresolved ORG mentions, versioned deterministic filtering policy, evidence-backed auto registration (provisional), enrichment (rules, then capped local LLM), optional website verification, incremental historical relinking; admin API + CLI | phase-15a |
+| 15B | Continuous sponsorship-signal classification per brand mention (rules, roles, capped local-LLM fallback with verbatim-quote validation), single-source events, versioned automatic eligibility with decision log, sticky manual overrides, open-call lead kind, admin signals API + CLI | phase-15b |
 
 ## Key decisions (still binding)
 - Free/local only: no paid APIs, no remote inference.
 - Application-level tenancy (RLS deferred); shared data has no `user_id`.
-- Nothing is auto-merged. Since 15A, brands with article evidence that pass the versioned discovery policy are auto-registered as `provisional` (`discovery_method='auto'`), ambiguous names stay pending, and inferred enrichment is labelled `inferred`. Duplicates, events, contacts and sponsorship confirmation still need human review (events change in 15B).
+- Nothing is auto-merged. Since 15A, brands with article evidence that pass the versioned discovery policy are auto-registered as `provisional` (`discovery_method='auto'`), ambiguous names stay pending, and inferred enrichment is labelled `inferred`. Since 15B, events are accepted/rejected by a versioned evidence policy (`sp1-…`, `review_source='auto_policy'`, logged in `event_decisions`); manual accept/reject is sticky and never auto-reversed. Duplicates, contacts and sponsorship confirmation (`creator_collaboration_confirmed`) still need human review.
 - Scores are ranking indicators, not probabilities of sponsorship/revenue.
 - Nothing is sent to brands (no outreach). Creators get in-app digests, and email only after explicit opt-in; the default email provider is `console` (simulates). No production email delivery is configured or authorized; Mailpit is dev-only.
 - Notification cooldown moves only on a qualifying delivery (in-app persisted or SMTP-accepted email); simulated/failed/unknown never count. Delivery is at-least-once for definite failures and at-most-once for ambiguous SMTP outcomes: no exactly-once claim.
 - Instagram data is self-reported; no Meta integration yet. Legal pages are placeholders.
-- Migrations run at backend start (`alembic upgrade head`); latest migration `0014`.
+- Migrations run at backend start (`alembic upgrade head`); latest migration `0015`.
 - Phase 14: admin = `users.is_admin` checked in the DB per request, granted only by `python -m app.admin_cli`; admin jobs are one active per kind (partial unique index) run by the existing workers; frontend stays plain CSS (no Tailwind/shadcn migration).
 
 ## Current limitations (summary; full list in LIMITATIONS.md)
@@ -41,10 +42,11 @@ Keep this file short and current: update it whenever a phase lands or a decision
 - Feedback and outcomes are creator-reported, private and never change scores, CRM stages or notifications; nothing is learned from them yet (phase-13, FEEDBACK_LEARNING.md).
 - Pitch drafts are text for the creator to send themselves; generation never changes CRM state, never auto-runs, never overwrites creator edits without explicit confirmation (phase-12).
 - Brand discovery (15A): rule-based, English-only, uses tiny NER; recall favours precision (most candidates stay `uncertain` until more evidence), inferred industries can be wrong, website verification is off without a search provider (phase-15a).
+- Signals/eligibility (15B): English rules over title+summary, recall unmeasured, B2B cue is keyword-based, large-platform product updates pass as launches; confidence bands and policy thresholds uncalibrated (phase-15b).
 - Digests: see LIMITATIONS.md (no bounce/complaint handling, tokens never expire, notification/digest rows have no retention policy).
 
 ## Upcoming work (not started; confirm scope before starting)
-- **Phase 15B/15C** (renumbered from 16B/16C): single-source events + auto eligibility (15B), agent repair, broader source acquisition and orchestration (15C); see [PHASE_15_PLAN.md](PHASE_15_PLAN.md).
+- **Phase 15C**: agent repair, search provider, broader source acquisition and orchestration; see [PHASE_15_PLAN.md](PHASE_15_PLAN.md).
 - **Phase 16: privacy and security hardening** (postponed from 15).
 - Production hardening: JWT revocation, finer admin roles, production images, egress controls.
 - Terms re-acceptance, matching-profile settings UI.

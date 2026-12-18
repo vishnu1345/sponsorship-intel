@@ -95,6 +95,12 @@ _Moved verbatim from the former CLAUDE.md._
     a semantic diff; creators in the `contacted`/`awaiting_reply`/`interested` CRM stages are deliberately not re-notified.
   - **Operations:** no retention for digests/notifications/deliveries; a single poll tick (default 60 s) bounds delivery
     precision; no metrics/alerting beyond logs and the delivery tables; timezone names come from the platform tz database.
+- **Signals, events, eligibility (Phase 15B, phase-15b):**
+  - Deterministic English rules over title + summary only (no full text); recall is unmeasured and precision was only
+    read manually on a small sample. Policy thresholds and evidence-confidence bands are uncalibrated.
+  - Business-audience (B2B) detection is a keyword cue; large-platform product updates pass as product launches.
+  - Duplicate-brand detection is a name-prefix heuristic (pending only, never merged); inferred industries are
+    down-weighted, not verified. Open calls are detected from text and never set the reviewer-confirmed flag.
 - **Brand discovery (Phase 15A, phase-15a):**
   - Filtering is deterministic English rules over small-model NER; it favours precision, so many real brands stay
     `uncertain` until more commercial-context evidence arrives, and some non-brands (agencies, venues, teams) register.
