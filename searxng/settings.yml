@@ -1,0 +1,34 @@
+# Private SearXNG instance for the research worker (Compose profile `search`, Phase 15C).
+# No published port: reachable only on the internal Compose network. The secret comes from SEARXNG_SECRET (.env).
+# Upstream engines are public search sites; they may rate-limit or block automated queries. The platform treats
+# that as "search unavailable" and never retries around blocks, solves CAPTCHAs or rotates identities.
+use_default_settings:
+  engines:
+    keep_only:
+      - duckduckgo
+      - bing
+      - brave
+      - mojeek
+      - bing news
+      - duckduckgo news
+general:
+  instance_name: "sponsorship-intel-search"
+  enable_metrics: false
+search:
+  safe_search: 1
+  formats:
+    - html
+    - json
+server:
+  secret_key: "ultrasecretkey"   # overridden by the SEARXNG_SECRET environment variable
+  limiter: false                 # private instance; the platform applies its own rate limits and budgets
+  image_proxy: false
+  public_instance: false
+  method: "GET"
+outgoing:
+  request_timeout: 4.0
+  max_request_timeout: 8.0
+  pool_connections: 20
+  pool_maxsize: 5
+ui:
+  static_use_hash: true

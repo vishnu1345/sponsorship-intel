@@ -20,6 +20,16 @@ X-Admin-API-Key routes remain for scripts and are not used by the browser.
     GET  /admin/signals/events                  filter by status / signal_type / review_source / q
     GET  /admin/signals/events/{id}             evidence (quotes, roles, methods), decision log, lead counts
     POST /admin/signals/events/{id}/actions {action: accept|reject|reconsider, signal_type?, notes?}   audited
+    GET  /admin/research                        Phase 15C: task counts by kind/status, last plan, 7-day outcomes,
+                                                k-anonymous category demand
+    GET  /admin/research/tasks, GET /admin/research/tasks/{id}   outcomes, bounded tool trace, ingested articles,
+                                                agent run counters (never page text or model rationale)
+    POST /admin/research/tasks {kind, brand_id?, event_id?, category?, query?}   investigation request, audited
+    POST /admin/research/tasks/{id}/cancel      queued tasks only, audited
+    GET  /admin/source-health                   per-source crawl state, errors, rate limits, full-text coverage,
+                                                research proposals
+    GET  /admin/identity/duplicates             suspected duplicate brands with basis; GET /admin/identity/merges
+    POST /admin/identity/merge {source_brand_id, target_brand_id, notes?}   audited consolidation (no deletion)
 """
 
 from __future__ import annotations
@@ -347,3 +357,164 @@ def signals_event_action(event_id: uuid.UUID, body: EventActionIn, admin: AdminW
                  {"signal_type": body.signal_type} if body.signal_type else {})
     db.commit()
     return views.event_detail(db, event_id)
+
+
+# ------------------------------------------------------------------------------ Phase 15C: research / sources / identity
+ResearchStatus = Literal["queued", "running", "succeeded", "no_finding", "failed", "cancelled", "skipped"]
+ResearchKind = Literal["brand_discovery", "identity_resolution", "brand_enrichment", "event_investigation",
+                       "opportunity_validation", "niche_discovery", "source_discovery"]
+
+
+@router.get("/research")
+def research_summary(admin: AdminUser, db: DbSession) -> dict:
+    from app.research import views
+
+    return views.summary(db)
+
+
+@router.get("/research/tasks")
+def research_tasks(admin: AdminUser, db: DbSession, page: PageParam = DEFAULT_PAGE,
+                   page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+                   status_filter: Annotated[ResearchStatus | None, Query(alias="status")] = None,
+                   kind: ResearchKind | None = None) -> dict:
+    from app.research import views
+
+    items, total = views.list_tasks(db, status=status_filter, kind=kind, limit=page_size,
+                                    offset=(page - 1) * page_size)
+    return {"items": items, "total": total, "page": page, "page_size": page_size}
+
+
+@router.get("/research/tasks/{task_id}")
+def research_task(task_id: uuid.UUID, admin: AdminUser, db: DbSession) -> dict:
+    from app.research import views
+
+    detail = views.task_detail(db, task_id)
+    if detail is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Task not found")
+    return detail
+
+
+class ResearchTaskIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["brand_enrichment", "event_investigation", "opportunity_validation", "niche_discovery",
+                  "brand_discovery", "identity_resolution"]
+    brand_id: uuid.UUID | None = None
+    other_brand_id: uuid.UUID | None = None  # identity_resolution only
+    event_id: uuid.UUID | None = None
+    category: str | None = Field(default=None, pattern=r"^[a-z_]{2,40}$")
+    query: str | None = Field(default=None, min_length=3, max_length=160)
+
+
+@router.post("/research/tasks", status_code=status.HTTP_201_CREATED)
+def create_research_task(body: ResearchTaskIn, admin: AdminWrite, db: DbSession) -> dict:
+    """Ask the research worker to investigate something now (high priority). IDs are validated against the
+    database; free text is limited to a search query (public terms only; never paste creator data)."""
+    from sqlalchemy import text as sql
+
+    from app.research import views
+    from app.research.planner import CATEGORY_LABELS, Proposal, enqueue
+
+    params: dict = {}
+    brand_id, event_id = body.brand_id, body.event_id
+    key_suffix = ""
+    if body.kind in ("event_investigation", "opportunity_validation"):
+        if event_id is None:
+            raise HTTPException(422, detail="event_id is required")
+        row = db.execute(sql("SELECT e.brand_id, b.name, e.signal_type FROM events e JOIN brands b ON b.id = e.brand_id "
+                             "WHERE e.id = :e"), {"e": event_id}).first()
+        if row is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Event not found")
+        brand_id, params = row.brand_id, {"brand_name": row.name, "signal_type": row.signal_type}
+        key_suffix = str(event_id)
+    elif body.kind == "brand_enrichment":
+        name = db.execute(sql("SELECT name FROM brands WHERE id = :b AND is_active"), {"b": brand_id}).scalar() \
+            if brand_id else None
+        if name is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Active brand not found")
+        params, key_suffix = {"brand_name": name}, str(brand_id)
+    elif body.kind == "identity_resolution":
+        if not (brand_id and body.other_brand_id) or brand_id == body.other_brand_id:
+            raise HTTPException(422, detail="brand_id and a different other_brand_id are required")
+        found = db.execute(sql("SELECT count(*) FROM brands WHERE id IN (:a, :b)"),
+                           {"a": brand_id, "b": body.other_brand_id}).scalar()
+        if found != 2:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Brand not found")
+        a, b = sorted((brand_id, body.other_brand_id), key=str)
+        params, key_suffix, brand_id = {"brand_a": str(a), "brand_b": str(b)}, f"{a}:{b}", None
+    elif body.kind == "niche_discovery":
+        if body.category not in CATEGORY_LABELS:
+            raise HTTPException(422, detail="unknown category")
+        params, key_suffix = {"category": body.category, "label": CATEGORY_LABELS[body.category]}, body.category
+    else:  # brand_discovery
+        if not body.query:
+            raise HTTPException(422, detail="query is required")
+        q = " ".join(body.query.split())
+        params, key_suffix = {"query": q}, q.lower()
+    task_id = enqueue(db, Proposal(body.kind, f"admin:{body.kind}:{key_suffix}", 90, params, brand_id=brand_id,
+                                   event_id=event_id), origin="admin", requested_by=f"admin:{admin.id}")
+    if task_id is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="An identical task is already queued or running")
+    audit.record(db, admin, "research_task.create", "research_task", task_id, {"kind": body.kind})
+    db.commit()
+    return views.task_detail(db, task_id)
+
+
+@router.post("/research/tasks/{task_id}/cancel")
+def cancel_research_task(task_id: uuid.UUID, admin: AdminWrite, db: DbSession) -> dict:
+    from app.research import views
+    from app.research.service import cancel_task
+
+    if not cancel_task(db, task_id, f"admin:{admin.id}"):
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="Only queued tasks can be cancelled")
+    audit.record(db, admin, "research_task.cancel", "research_task", task_id, {})
+    db.commit()
+    return views.task_detail(db, task_id)
+
+
+@router.get("/source-health")
+def source_health(admin: AdminUser, db: DbSession) -> dict:
+    from app.research import views
+
+    return {"items": views.source_health(db)}
+
+
+@router.get("/identity/duplicates")
+def identity_duplicates(admin: AdminUser, db: DbSession) -> dict:
+    from app.research import views
+
+    return {"items": views.duplicates(db), "merges": views.merges(db)}
+
+
+@router.get("/identity/merges")
+def identity_merges(admin: AdminUser, db: DbSession) -> dict:
+    from app.research import views
+
+    return {"items": views.merges(db)}
+
+
+class MergeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_brand_id: uuid.UUID
+    target_brand_id: uuid.UUID
+    notes: str | None = Field(default=None, max_length=500)
+
+
+@router.post("/identity/merge")
+def identity_merge(body: MergeIn, admin: AdminWrite, db: DbSession) -> dict:
+    """Consolidate a duplicate brand into another. Nothing is deleted: the source becomes inactive with
+    merged_into_id, its names become aliases of the target, and the pipelines relink and re-evaluate. Audited."""
+    from app.identity import MergeError, merge_brands
+    from app.research import views
+
+    try:
+        merge_id = merge_brands(db, body.source_brand_id, body.target_brand_id, method="manual",
+                                evidence={"notes": body.notes} if body.notes else {}, actor=f"admin:{admin.id}")
+    except MergeError as exc:
+        db.rollback()
+        code = status.HTTP_404_NOT_FOUND if "unknown" in str(exc) else status.HTTP_422_UNPROCESSABLE_ENTITY
+        raise HTTPException(code, detail=str(exc)) from None
+    audit.record(db, admin, "brand.merge", "brand", body.source_brand_id,
+                 {"target_brand_id": str(body.target_brand_id), "merge_id": str(merge_id)})
+    db.commit()
+    return {"merge_id": str(merge_id), "merges": views.merges(db, 10)}

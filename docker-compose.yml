@@ -105,6 +105,9 @@ services:
       RUN_MIGRATIONS: "false"
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       RSS_CRAWL_INTERVAL_SECONDS: ${RSS_CRAWL_INTERVAL_SECONDS:-1800}
+      CONTENT_FETCH_ENABLED: ${CONTENT_FETCH_ENABLED:-true}
+      CONTENT_FETCH_BATCH: ${CONTENT_FETCH_BATCH:-15}
+      CONTENT_MAX_AGE_DAYS: ${CONTENT_MAX_AGE_DAYS:-21}
       RSS_MIN_SOURCE_INTERVAL_SECONDS: ${RSS_MIN_SOURCE_INTERVAL_SECONDS:-900}
       RSS_PER_HOST_DELAY_SECONDS: ${RSS_PER_HOST_DELAY_SECONDS:-5}
       RSS_CONNECT_TIMEOUT_SECONDS: ${RSS_CONNECT_TIMEOUT_SECONDS:-10}
@@ -278,6 +281,53 @@ services:
       timeout: 5s
       retries: 12
       start_period: 10s
+    restart: unless-stopped
+
+  searxng:
+    # Phase 15C: optional private metasearch (free, self-hosted). `docker compose --profile search up -d searxng`
+    # and set SEARCH_PROVIDER=searxng. No published port. Upstream engines may block automated queries.
+    image: searxng/searxng:${SEARXNG_IMAGE_TAG:-2026.12.18-f1f69fe65}
+    profiles: ["search"]
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-}
+      SEARXNG_BASE_URL: http://searxng:8080/
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 20s
+    restart: unless-stopped
+
+  research-worker:
+    # Phase 15C: continuous research tasks (planner + leased queue). Without SEARCH_PROVIDER, search-based tasks are
+    # skipped; enable the private SearXNG with `--profile search` and SEARCH_PROVIDER=searxng.
+    build:
+      context: ./backend
+      target: dev
+    command: ["python", "-m", "app.workers.research_worker"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      RUN_MIGRATIONS: "false"
+      RESEARCH_ENABLED: ${RESEARCH_ENABLED:-true}
+      RESEARCH_INTERVAL_SECONDS: ${RESEARCH_INTERVAL_SECONDS:-900}
+      RESEARCH_PLAN_INTERVAL_SECONDS: ${RESEARCH_PLAN_INTERVAL_SECONDS:-3600}
+      RESEARCH_TASKS_PER_CYCLE: ${RESEARCH_TASKS_PER_CYCLE:-4}
+      RESEARCH_AGENT_PROVIDER: ${RESEARCH_AGENT_PROVIDER:-off}
+      SEARCH_MAX_ATTEMPTS: ${SEARCH_MAX_ATTEMPTS:-2}
+      SEARCH_MIN_INTERVAL_SECONDS: ${SEARCH_MIN_INTERVAL_SECONDS:-2}
+      SEARCH_CACHE_TTL_HOURS: ${SEARCH_CACHE_TTL_HOURS:-24}
+      SEARCH_PROVIDER: ${SEARCH_PROVIDER:-disabled}
+      SEARXNG_BASE_URL: ${SEARXNG_BASE_URL:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:1.7b}
+      QUERY_EMBEDDING_URL: ${QUERY_EMBEDDING_URL:-http://article-processor:8001}
+    depends_on:
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
 
   discovery-agent:

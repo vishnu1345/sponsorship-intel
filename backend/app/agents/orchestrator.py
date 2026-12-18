@@ -114,7 +114,7 @@ class DiscoveryAgent:
                  monotonic: Callable[[], float] = time.monotonic,
                  fetcher_factory: Callable[[], Any] | None = None,
                  crawler_factory: Callable[[], Any] | None = None,
-                 query_embedder: Any = None) -> None:
+                 query_embedder: Any = None, task_brief: str | None = None) -> None:
         self.sessions = session_factory
         self.query_embedder = query_embedder  # app.embeddings.client.QueryEmbedder | None (keyword search only)
         self.settings = settings
@@ -126,6 +126,10 @@ class DiscoveryAgent:
         self.monotonic = monotonic
         self.fetcher_factory = fetcher_factory
         self.crawler_factory = crawler_factory
+        # Phase 15C: a research task's brief (built from public names only) focuses the same bounded loop
+        self.task_brief = clean(task_brief, 400) if task_brief else None
+        self.objective = (f"{OBJECTIVE} Research task: {self.task_brief}" if self.task_brief else OBJECTIVE)
+        self.ledger = RunLedger()
 
     # --- public -------------------------------------------------------------------------
 
@@ -148,7 +152,8 @@ class DiscoveryAgent:
     def _run_locked(self) -> RunReport:
         st = self.settings
         with self.sessions() as s:
-            run = AgentRun(agent_type="outbound_discovery", objective=OBJECTIVE, status="running",
+            run = AgentRun(agent_type="research_task" if self.task_brief else "outbound_discovery",
+                           objective=self.objective[:1000], status="running",
                            provider=self.provider.name, model=self.provider.model,
                            search_provider=self.search_provider.name, budgets=st.budgets(), started_at=self.now())
             s.add(run)
@@ -167,7 +172,7 @@ class DiscoveryAgent:
                                submitter=submit_candidate, query_embedder=self.query_embedder)
         self.candidate_id: str | None = None
         self.specs = tool_specs()
-        self.system = SYSTEM_PROMPT.format(objective=OBJECTIVE)
+        self.system = SYSTEM_PROMPT.format(objective=self.objective)
         self.messages: list[_Msg] = [_Msg(LLMMessage("user", self._initial_message()))]
         try:
             status, reason, summary = self._loop()
@@ -427,6 +432,7 @@ class DiscoveryAgent:
             f"signal_type values: {', '.join(SIGNAL_TYPES)}.\n"
             f"relevant_creator_categories values: {', '.join(sorted(CATEGORY_IDS))}.\n"
             "Reply with exactly one tool call per turn, no prose."
+            + (f"\nResearch task (focus on this): {self.task_brief}" if self.task_brief else "")
         )
 
     @staticmethod

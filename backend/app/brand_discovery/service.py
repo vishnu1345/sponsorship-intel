@@ -560,7 +560,7 @@ class BrandDiscoveryService:
             else:
                 from app.agents.search import build_search_provider
 
-                self.search = build_search_provider(self.settings)
+                self.search = build_search_provider(self.settings, sessions=self.sessions)
         return self.search or None
 
     def _web(self):

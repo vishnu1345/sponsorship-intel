@@ -44,7 +44,12 @@ ADMIN_ROUTES = [("GET", "/admin/overview"), ("GET", "/admin/brands"), ("GET", f"
                 ("POST", f"/admin/brand-discovery/candidates/{uuid.uuid4()}/actions"),
                 ("GET", "/admin/signals"), ("GET", "/admin/signals/events"),
                 ("GET", f"/admin/signals/events/{uuid.uuid4()}"),
-                ("POST", f"/admin/signals/events/{uuid.uuid4()}/actions")]
+                ("POST", f"/admin/signals/events/{uuid.uuid4()}/actions"),
+                ("GET", "/admin/research"), ("GET", "/admin/research/tasks"),
+                ("GET", f"/admin/research/tasks/{uuid.uuid4()}"), ("POST", "/admin/research/tasks"),
+                ("POST", f"/admin/research/tasks/{uuid.uuid4()}/cancel"), ("GET", "/admin/source-health"),
+                ("GET", "/admin/identity/duplicates"), ("GET", "/admin/identity/merges"),
+                ("POST", "/admin/identity/merge")]
 
 
 def call(c, method, path, body=None, csrf=True):
@@ -73,7 +78,7 @@ def test_admin_route_list_matches_the_tested_matrix():
 
     norm = lambda path: "/".join("{id}" if is_id(part) else part for part in path.split("/"))  # noqa: E731
     tested = {(m, norm(p)) for m, p in ADMIN_ROUTES}
-    assert {(m, norm(p)) for m, p in ops} == tested and len(ops) == 21
+    assert {(m, norm(p)) for m, p in ops} == tested and len(ops) == 30
 
 
 def test_legacy_api_key_does_not_grant_session_admin(make_client):
