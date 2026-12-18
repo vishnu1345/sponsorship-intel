@@ -86,8 +86,8 @@ csrf = jar["si_csrf"]
 
 # --- protected endpoint ------------------------------------------------------------
 status, data, _, _ = request("GET", "/api/users/me", cookies=jar)
-check(status == 200 and data["email"] == alice and set(data) == {"id", "email", "onboarding_completed"},
-      "/api/users/me with cookie -> 200 {id, email, onboarding_completed}")
+check(status == 200 and data["email"] == alice and set(data) == {"id", "email", "onboarding_completed", "is_admin"},
+      "/api/users/me with cookie -> 200 {id, email, onboarding_completed, is_admin}")
 check(data["onboarding_completed"] is False, "new user has incomplete onboarding")
 status, _, _, _ = request("GET", "/api/users/me")
 check(status == 401, "/api/users/me without cookie -> 401")
