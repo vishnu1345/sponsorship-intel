@@ -13,6 +13,7 @@ import {
   safeExternalUrl,
   signalLabel,
   stageLabel,
+  selectionText,
 } from "@/lib/leads";
 
 describe("score display", () => {
@@ -85,12 +86,23 @@ describe("vocabularies", () => {
     expect(signalLabel("public_creator_recruitment")).toBe("Public creator recruitment");
     expect(signalLabel("unknown_thing")).toBe("unknown thing");
     expect(signalLabel(null)).toBe("Unclassified");
-    expect(Object.keys(KIND_INFO).sort()).toEqual(["brand_intelligence", "explicit_collaboration", "potential"]);
+    expect(Object.keys(KIND_INFO).sort()).toEqual(["brand_intelligence", "explicit_collaboration", "open_call", "potential"]);
+    expect(KIND_INFO.open_call.description).toMatch(/not confirmed by a reviewer/);
     expect(KIND_INFO.potential.description).toMatch(/inferred, not confirmed/);
   });
   it("picks a non-caveat reason for cards", () => {
     expect(conciseReason([{ kind: "caveat", text: "c" }, { kind: "observed_fact", text: "f" },
       { kind: "inferred_relevance", text: "r" }])).toBe("r");
     expect(conciseReason([{ kind: "caveat", text: "c" }])).toBeNull();
+  });
+});
+
+describe("selectionText", () => {
+  it("separates automatic selection from human review and never implies a probability", () => {
+    expect(selectionText(undefined)).toBe("Not recorded");
+    expect(selectionText({ observed_fact: null, open_call_observed: false, selection: "automatic", evidence_confidence: "high" }))
+      .toBe("Selected automatically by a versioned evidence policy (evidence confidence: high); not reviewed by a person");
+    expect(selectionText({ observed_fact: null, open_call_observed: false, selection: "reviewer", evidence_confidence: null }))
+      .toBe("Reviewed by a person");
   });
 });

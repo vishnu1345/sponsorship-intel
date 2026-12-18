@@ -93,12 +93,13 @@ input:focus, select:focus, textarea:focus { border-color: var(--orchid); box-sha
 .opp-card { transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s; border-left-width: 5px; }
 .opp-card:hover { transform: translateY(-2px); box-shadow: var(--glow); }
 .opp-card.unread { background: linear-gradient(90deg, #ffb5471a, var(--surface) 30%); }
-.opp-card.kind-explicit_collaboration { border-left-color: var(--mint); } .opp-card.kind-potential { border-left-color: var(--saffron); } .opp-card.kind-brand_intelligence { border-left-color: var(--orchid); }
+.opp-card.kind-explicit_collaboration { border-left-color: var(--mint); } .opp-card.kind-open_call { border-left-color: var(--mint); } .opp-card.kind-potential { border-left-color: var(--saffron); } .opp-card.kind-brand_intelligence { border-left-color: var(--orchid); }
 .opp-score { align-items: center; gap: 0.25rem; min-width: 4.5rem; }
 .tier { font-weight: 800; letter-spacing: 0.02em; }
 .tier-high { color: var(--saffron); } .tier-medium { color: var(--orchid); } .tier-low { color: var(--muted); }
 .tag { border-color: var(--line); background: var(--surface-2); }
-.kind-badge.kind-explicit_collaboration { background: var(--mint); color: #04251a; } .kind-badge.kind-potential { background: var(--saffron); color: var(--on-saffron); }
+.kind-badge.kind-explicit_collaboration { background: var(--mint); color: #04251a; } .kind-badge.kind-open_call { background: var(--mint); color: #04251a; }
+.kind-badge.kind-potential { background: var(--saffron); color: var(--on-saffron); }
 .kind-badge.kind-brand_intelligence { background: var(--orchid); color: #130f26; }
 .confirmed { color: var(--mint); }
 .compact-list li { padding: 0.5rem; border-radius: 12px; transition: background 0.12s; } .compact-list li:hover { background: var(--surface-2); }
@@ -175,6 +176,7 @@ body::before { content: ""; position: fixed; inset: -20%; z-index: -1; pointer-e
 /* sticker-style badges */
 .kind-badge, .badge, .tier { border-radius: 999px; padding: 0.15rem 0.6rem; font-weight: 800; }
 .kind-badge.kind-explicit_collaboration { background: var(--volt); color: #1a2600; }
+.kind-badge.kind-open_call { background: var(--mint); color: #04251a; }
 .kind-badge.kind-potential { background: var(--saffron); color: var(--on-saffron); }
 .kind-badge.kind-brand_intelligence { background: var(--electric); color: #fff; }
 .tier-high { background: linear-gradient(135deg, var(--hot), var(--saffron)); color: #fff; }

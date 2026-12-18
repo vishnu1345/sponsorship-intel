@@ -106,6 +106,7 @@ textarea { width: 100%; resize: vertical; }
 .opp-list { list-style: none; display: grid; gap: 1rem; margin: 0.75rem 0; }
 .opp-card { border: 1px solid #8885; border-left-width: 5px; border-radius: 8px; padding: 1rem 1.1rem; }
 .opp-card.kind-explicit_collaboration { border-left-color: #15803d; }
+.opp-card.kind-open_call { border-left-color: #0f766e; }
 .opp-card.kind-potential { border-left-color: #b45309; }
 .opp-card.kind-brand_intelligence { border-left-color: #64748b; }
 .opp-top { display: flex; gap: 0.85rem; align-items: flex-start; }
@@ -120,6 +121,7 @@ textarea { width: 100%; resize: vertical; }
 .tag { font-size: 0.78rem; padding: 0.1rem 0.5rem; border-radius: 999px; border: 1px solid #8886; white-space: nowrap; }
 .kind-badge { font-size: 0.78rem; font-weight: 700; padding: 0.1rem 0.55rem; border-radius: 999px; color: #fff; }
 .kind-badge.kind-explicit_collaboration { background: #15803d; }
+.kind-badge.kind-open_call { background: #0f766e; }
 .kind-badge.kind-potential { background: #b45309; }
 .kind-badge.kind-brand_intelligence { background: #475569; }
 .opp-desc { overflow-wrap: anywhere; }

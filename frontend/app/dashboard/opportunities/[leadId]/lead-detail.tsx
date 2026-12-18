@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
 import {
   KIND_INFO,
+  selectionText,
   STATUS_LABELS,
   formatDate,
   formatScore,
@@ -107,9 +108,13 @@ export default function LeadDetailView() {
               <dt>First published</dt><dd>{lead.event.first_published_at ? formatDate(lead.event.first_published_at) : "Unknown"}</dd>
               <dt>First observed</dt><dd>{formatDate(lead.event.first_seen_at)} <span className="hint">(when the platform first saw it)</span></dd>
               <dt>Deadline / expiry</dt><dd>{lead.event.expires_at ? formatDate(lead.event.expires_at) : "None stated"}</dd>
+              {lead.basis?.observed_fact && (
+                <><dt>Observed in the source</dt><dd data-testid="observed-fact">&ldquo;{lead.basis.observed_fact}&rdquo;</dd></>
+              )}
+              <dt>Selected by</dt><dd data-testid="selection">{selectionText(lead.basis)}</dd>
               <dt>Creator collaboration</dt>
               <dd className={lead.sponsorship_confirmed ? "confirmed" : undefined}>
-                {lead.sponsorship_confirmed ? "Confirmed. " : "Not confirmed. "}{lead.sponsorship_note}
+                {lead.sponsorship_confirmed ? "Confirmed. " : lead.basis?.open_call_observed ? "Open call observed. " : "Not confirmed. "}{lead.sponsorship_note}
               </dd>
               {lead.event.min_audience_size !== null && (
                 <><dt>Stated audience requirement</dt><dd>{lead.event.min_audience_size.toLocaleString("en-IN")} followers</dd></>

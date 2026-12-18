@@ -2,7 +2,7 @@
 // plus pure presentation helpers. Scores are rendered exactly as the backend computed them: nothing here
 // recalculates or converts them into probabilities.
 
-export type OpportunityKind = "explicit_collaboration" | "potential" | "brand_intelligence";
+export type OpportunityKind = "explicit_collaboration" | "open_call" | "potential" | "brand_intelligence";
 export type LeadStatus = "active" | "saved" | "dismissed" | "expired" | "withdrawn";
 export type CrmStage = "new" | "researching" | "contacted" | "awaiting_reply" | "interested" | "not_interested" | "closed";
 export type Explanation = { kind: "observed_fact" | "inferred_relevance" | "timing" | "caveat"; text: string };
@@ -40,6 +40,13 @@ export type LeadSummary = {
   crm: CrmState;
   sponsorship_confirmed: boolean;
   sponsorship_note: string;
+  /** How the opportunity was established (Phase 15B); separate from the ranking score. */
+  basis?: {
+    observed_fact: string | null;
+    open_call_observed: boolean;
+    selection: "reviewer" | "automatic" | null;
+    evidence_confidence: "high" | "medium" | "low" | null;
+  };
   reasons: Explanation[];
   status: LeadStatus;
   read: boolean;
@@ -172,6 +179,11 @@ export const KIND_INFO: Record<OpportunityKind, { label: string; description: st
     label: "Explicit collaboration",
     description: "A reviewer confirmed from the evidence that the brand is looking for creator collaborations.",
   },
+  open_call: {
+    label: "Open call",
+    description: "The source publicly invites creators to take part. Detected automatically from the quoted text; " +
+      "not confirmed by a reviewer.",
+  },
   potential: {
     label: "Potential opportunity",
     description: "A marketing signal that may involve creators. Creator collaboration is inferred, not confirmed.",
@@ -181,6 +193,15 @@ export const KIND_INFO: Record<OpportunityKind, { label: string; description: st
     description: "General business news about the brand. Useful context; not a creator sponsorship signal.",
   },
 };
+
+/** Plain-language account of how an event was selected; the evidence confidence is not a probability. */
+export function selectionText(basis: LeadSummary["basis"]): string {
+  if (!basis || basis.selection === null) return "Not recorded";
+  const conf = basis.evidence_confidence ? ` (evidence confidence: ${basis.evidence_confidence})` : "";
+  return basis.selection === "reviewer"
+    ? `Reviewed by a person${conf}`
+    : `Selected automatically by a versioned evidence policy${conf}; not reviewed by a person`;
+}
 
 export const STATUS_LABELS: Record<LeadStatus, string> = {
   active: "Active", saved: "Saved", dismissed: "Dismissed", expired: "Expired", withdrawn: "No longer recommended",
