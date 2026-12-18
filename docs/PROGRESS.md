@@ -1,0 +1,43 @@
+# Implementation progress
+
+Keep this file short and current: update it whenever a phase lands or a decision/limitation changes.
+
+## Completed phases
+| # | Delivered | Detail |
+|---|-----------|--------|
+| 1 | Next.js + FastAPI + Postgres/pgvector in Compose, `/health` round trip, tests, CI | ARCHITECTURE.md |
+| 2 | Email/password auth (Argon2id), JWT HttpOnly cookies, CSRF, rate limits, tenant isolation (demo `notes`) | SECURITY.md |
+| 3 | Creator onboarding: profile (self-reported Instagram), categories, terms tracking | phase-03 |
+| 4 | Shared brand/source registry, taxonomy, idempotent seed, temporary admin API key | phase-04 |
+| 5 | Deterministic RSS crawler (`rss-worker`): SSRF-safe fetch, robots, conditional GET, dedup, run history | phase-05 |
+| 6 | `article-processor`: local embeddings (pgvector), duplicate candidates, entities, brand links, event candidates | phase-06 |
+| 7 | Manual, bounded local-LLM discovery agent (Ollama), 10 tools, evidence-validated candidates for human review | phase-07 |
+| 8 | Niche taxonomy, versioned multilingual embeddings (activate/rollback), HNSW, keyword/semantic/hybrid `GET /search` | phase-08 |
+| 9 | `matching-worker`: explainable leads (0.40 intent + 0.45 compatibility + 0.15 freshness) from reviewed events, feedback | phase-09 |
+| 10 | Research workspace on `/dashboard`, opportunity detail, public brand contacts with provenance, manual CRM + notes | phase-10 |
+| 11 | `digest-worker`: opt-in weekly/daily digests (in-app bell + email via outbox), console/SMTP providers, scoped unsubscribe | phase-11 |
+
+## Key decisions (still binding)
+- Free/local only: no paid APIs, no remote inference.
+- Application-level tenancy (RLS deferred); shared data has no `user_id`.
+- Nothing is auto-created or auto-merged: brands, duplicates, events, niche links, contacts and sponsorship confirmation need human review.
+- Scores are ranking indicators, not probabilities of sponsorship/revenue.
+- Nothing is sent to brands (no outreach). Creators get in-app digests, and email only after explicit opt-in; the default email provider is `console` (simulates). No production email delivery is configured or authorized; Mailpit is dev-only.
+- Notification cooldown moves only on a qualifying delivery (in-app persisted or SMTP-accepted email); simulated/failed/unknown never count. Delivery is at-least-once for definite failures and at-most-once for ambiguous SMTP outcomes: no exactly-once claim.
+- Instagram data is self-reported; no Meta integration yet. Legal pages are placeholders.
+- Migrations run at backend start (`alembic upgrade head`); latest migration `0010`.
+
+## Current limitations (summary; full list in LIMITATIONS.md)
+- Dev-grade auth: no JWT revocation, in-process rate limits, single shared admin key, no admin UI/audit log.
+- Dev-only deployment: `next dev`, no production frontend image or egress-restricted network for the crawler.
+- Thresholds (duplicates, events, scoring) are uncalibrated against real data; NER is small and English-only.
+- Contacts are manual/seed only; CRM has one stage per brand, no reminders/deals.
+- `notes` is a temporary demo model to remove.
+- Digests: see LIMITATIONS.md (no bounce/complaint handling, tokens never expire, notification/digest rows have no retention policy).
+
+## Upcoming work (not started; confirm scope before starting)
+- Production hardening: real admin accounts/roles/audit log, JWT revocation, production images, egress controls.
+- Profile edit UI, terms re-acceptance, matching-profile settings UI.
+- Official Instagram (Meta Business/Creator) integration for verified data.
+- Production email delivery (needs explicit authorization, a sending domain with SPF/DKIM, bounce handling), outreach (not authorized), retention policies, metrics/alerting.
+- Remove `notes`; consider Postgres RLS.

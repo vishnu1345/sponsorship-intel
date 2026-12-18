@@ -175,3 +175,22 @@ blockquote { border-left: 3px solid #8887; padding-left: 0.75rem; margin: 0.4rem
   .opp-score { align-items: flex-start; flex-direction: row; gap: 0.5rem; align-items: baseline; }
   .facts { grid-template-columns: 1fr; }
 }
+
+/* Phase 11: notification bell, digests, settings */
+.dash-actions { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.bell { position: relative; }
+.bell-button { position: relative; font-size: 1.1rem; padding: 0.2rem 0.55rem; }
+.bell-count { position: absolute; top: -0.45rem; right: -0.45rem; min-width: 1.15rem; padding: 0 0.3rem; border-radius: 999px; background: #d33; color: #fff; font-size: 0.7rem; line-height: 1.15rem; }
+.bell-panel { position: absolute; right: 0; top: calc(100% + 0.4rem); z-index: 20; width: min(22rem, 90vw); max-height: 70vh; overflow: auto; padding: 0.75rem; border: 1px solid #8886; border-radius: 8px; background: var(--background); box-shadow: 0 6px 20px #0003; }
+.bell-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; }
+.bell-panel ul { list-style: none; display: grid; gap: 0.4rem; }
+.bell-panel li a { display: flex; flex-direction: column; gap: 0.1rem; padding: 0.45rem 0.5rem; border-radius: 6px; text-decoration: none; color: inherit; }
+.bell-panel li.unread a { background: #2563eb18; border-left: 3px solid #2563eb; }
+.bell-title { font-weight: 600; font-size: 0.9rem; }
+.bell-body { font-size: 0.82rem; opacity: 0.85; }
+.bell-foot { margin-top: 0.6rem; font-size: 0.85rem; }
+.digest-list { list-style: none; display: grid; gap: 0.75rem; margin: 1rem 0; }
+.digest-list h2 { font-size: 1.05rem; }
+.channels { list-style: none; display: grid; gap: 0.25rem; margin: 0.75rem 0 1rem; }
+.settings-form { max-width: 460px; }
+.settings-form .check { flex-direction: row; align-items: center; gap: 0.5rem; }

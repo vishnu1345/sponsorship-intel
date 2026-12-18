@@ -1335,3 +1335,175 @@ class CreatorBrandNote(TimestampMixin, Base):
     creator_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     lead_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("leads.id", ondelete="SET NULL"))
     content: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+# =============================================================================================
+# Phase 11: digests, in-app notifications, delivery tracking and the transactional outbox.
+# All tenant-owned (user_id, CASCADE). Selected opportunities are SNAPSHOTS: a digest keeps what was selected
+# even if the lead is later re-scored, expired or deleted.
+# =============================================================================================
+DIGEST_FREQUENCIES = ("daily", "weekly", "disabled")
+DELIVERY_CHANNELS = ("email", "in_app")
+# pending: waiting to be sent; sending: handed to the provider (outcome not yet recorded); sent: accepted by the SMTP
+# server; simulated: console provider, nothing left the system; delivered: persisted in-app; failed: definite
+# failure after bounded retries; unknown: ambiguous outcome (may or may not have been delivered); cancelled: consent
+# withdrawn before sending.
+DELIVERY_STATUSES = ("pending", "sending", "sent", "simulated", "delivered", "failed", "unknown", "cancelled")
+OUTBOX_STATUSES = ("pending", "claimed", "done", "failed", "cancelled")
+
+
+class NotificationPreference(TimestampMixin, Base):
+    __tablename__ = "notification_preferences"
+    __table_args__ = (
+        CheckConstraint(_in_list("digest_frequency", DIGEST_FREQUENCIES), name="ck_notification_preferences_frequency"),
+        CheckConstraint("delivery_hour BETWEEN 0 AND 23", name="ck_notification_preferences_hour"),
+        CheckConstraint("delivery_weekday BETWEEN 0 AND 6", name="ck_notification_preferences_weekday"),
+        CheckConstraint("char_length(timezone) BETWEEN 1 AND 64", name="ck_notification_preferences_timezone"),
+        Index("ix_notification_preferences_due", "next_digest_at"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE", name="fk_notification_preferences_user"),
+        primary_key=True)
+    digest_frequency: Mapped[str] = mapped_column(Text, nullable=False, server_default="weekly")
+    email_opt_in: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    email_opted_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    email_opted_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    email_consent_source: Mapped[str | None] = mapped_column(Text)  # settings | unsubscribe_link
+    in_app_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    timezone: Mapped[str] = mapped_column(Text, nullable=False, server_default="Asia/Kolkata")
+    delivery_hour: Mapped[int] = mapped_column(Integer, nullable=False, server_default="9")
+    delivery_weekday: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")  # 0 = Monday
+    next_digest_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # NULL: not scheduled yet
+
+
+class Digest(Base):
+    __tablename__ = "digests"
+    __table_args__ = (
+        UniqueConstraint("user_id", "scheduled_for", name="uq_digests_user_scheduled"),  # idempotent generation
+        UniqueConstraint("id", "user_id", name="uq_digests_id_user"),
+        CheckConstraint(_in_list("frequency", ("daily", "weekly")), name="ck_digests_frequency"),
+        CheckConstraint("trigger IN ('scheduled', 'manual')", name="ck_digests_trigger"),
+        CheckConstraint("item_count >= 1", name="ck_digests_not_empty"),
+        Index("ix_digests_user_scheduled", "user_id", text("scheduled_for DESC")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE", name="fk_digests_user"), nullable=False)
+    scheduled_for: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    frequency: Mapped[str] = mapped_column(Text, nullable=False)
+    timezone: Mapped[str] = mapped_column(Text, nullable=False)
+    trigger: Mapped[str] = mapped_column(Text, nullable=False, server_default="scheduled")
+    item_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class DigestItem(Base):
+    __tablename__ = "digest_items"
+    __table_args__ = (
+        ForeignKeyConstraint(["digest_id", "user_id"], ["digests.id", "digests.user_id"], ondelete="CASCADE",
+                             name="fk_digest_items_digest_user"),
+        UniqueConstraint("digest_id", "position", name="uq_digest_items_position"),
+        UniqueConstraint("digest_id", "brand_id", name="uq_digest_items_brand"),  # one lead per brand
+        UniqueConstraint("digest_id", "lead_id", name="uq_digest_items_lead"),
+        CheckConstraint("position >= 1", name="ck_digest_items_position"),
+        Index("ix_digest_items_user", "user_id"),
+        Index("ix_digest_items_lead", "lead_id", "notified_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    digest_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    lead_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("leads.id", ondelete="SET NULL"))
+    brand_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)  # snapshot id, no FK
+    event_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)  # snapshot id, no FK
+    score: Mapped[float] = mapped_column(Numeric(5, 2), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(Text, nullable=False)  # material-change hash (see selection.py)
+    snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # set by a qualifying delivery
+
+
+class NotificationDelivery(TimestampMixin, Base):
+    """Outcome of one channel for one digest. Email and in-app are tracked independently."""
+
+    __tablename__ = "notification_deliveries"
+    __table_args__ = (
+        ForeignKeyConstraint(["digest_id", "user_id"], ["digests.id", "digests.user_id"], ondelete="CASCADE",
+                             name="fk_notification_deliveries_digest_user"),
+        UniqueConstraint("digest_id", "channel", name="uq_notification_deliveries_digest_channel"),
+        UniqueConstraint("id", "user_id", name="uq_notification_deliveries_id_user"),
+        CheckConstraint(_in_list("channel", DELIVERY_CHANNELS), name="ck_notification_deliveries_channel"),
+        CheckConstraint(_in_list("status", DELIVERY_STATUSES), name="ck_notification_deliveries_status"),
+        CheckConstraint("provider IS NULL OR provider IN ('console', 'smtp')", name="ck_notification_deliveries_provider"),
+        Index("ix_notification_deliveries_user", "user_id", "created_at"),
+        Index("ix_notification_deliveries_open", "status", postgresql_where=text("status IN ('pending', 'sending')")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    digest_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    channel: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    provider: Mapped[str | None] = mapped_column(Text)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    message_id: Mapped[str | None] = mapped_column(Text)  # RFC 5322 Message-ID we generated (no recipient data)
+    error_code: Mapped[str | None] = mapped_column(Text)  # short sanitized code, never provider text/addresses
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    counted_for_cooldown: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+
+
+class NotificationOutbox(Base):
+    """Transactional outbox: rows are inserted in the SAME transaction as the digest, then claimed atomically
+    (FOR UPDATE SKIP LOCKED) by the worker. The delivery row records the outcome; this row drives the work."""
+
+    __tablename__ = "notification_outbox"
+    __table_args__ = (
+        ForeignKeyConstraint(["delivery_id", "user_id"],
+                             ["notification_deliveries.id", "notification_deliveries.user_id"], ondelete="CASCADE",
+                             name="fk_notification_outbox_delivery_user"),
+        UniqueConstraint("delivery_id", name="uq_notification_outbox_delivery"),
+        CheckConstraint(_in_list("status", OUTBOX_STATUSES), name="ck_notification_outbox_status"),
+        CheckConstraint("attempts >= 0 AND max_attempts >= 1", name="ck_notification_outbox_attempts"),
+        Index("ix_notification_outbox_ready", "available_at", postgresql_where=text("status = 'pending'")),
+        Index("ix_notification_outbox_claimed", "claimed_at", postgresql_where=text("status = 'claimed'")),
+        Index("ix_notification_outbox_user", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    delivery_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False, server_default="digest_email")
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="3")
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    claim_token: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class Notification(Base):
+    """In-app notification (the dashboard bell). Plain text only; the frontend renders it as text."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (
+        ForeignKeyConstraint(["digest_id", "user_id"], ["digests.id", "digests.user_id"], ondelete="CASCADE",
+                             name="fk_notifications_digest_user"),
+        UniqueConstraint("digest_id", name="uq_notifications_digest"),
+        CheckConstraint("kind IN ('digest')", name="ck_notifications_kind"),
+        Index("ix_notifications_user_created", "user_id", text("created_at DESC"), "id"),
+        Index("ix_notifications_user_unread", "user_id", postgresql_where=text("read_at IS NULL")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE", name="fk_notifications_user"), nullable=False)
+    digest_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False, server_default="digest")
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

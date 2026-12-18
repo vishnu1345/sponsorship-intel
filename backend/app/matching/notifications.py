@@ -1,7 +1,8 @@
 """Notification ELIGIBILITY only (Phase 9 sends nothing). Relevance and notification are separate: a recently
 notified lead keeps its score and stays in the creator's list; it is only excluded from notification-eligible
-results during the cooldown. `last_notified_at` is written only by a real delivery (future phase) or by
-explicitly labelled test fixtures; never by matching, scoring or viewing."""
+results during the cooldown. `last_notified_at` is written only by the Phase 11 digest worker
+(app.notifications.service, after a qualifying delivery) or by explicitly labelled test fixtures; never by matching,
+scoring or viewing."""
 
 from __future__ import annotations
 

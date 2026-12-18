@@ -3,8 +3,11 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
+import Link from "next/link";
+
 import InstagramConnectPlaceholder from "@/components/instagram-connect-placeholder";
 import { ApiError, apiFetch, type Category, type Note, type Profile } from "@/lib/api";
+import NotificationBell from "@/components/notification-bell";
 import { useSession } from "@/lib/use-session";
 
 import Opportunities from "./opportunities";
@@ -100,7 +103,12 @@ export default function Dashboard() {
         <p>
           Signed in as <strong data-testid="user-email">{user.email}</strong>
         </p>
-        <button type="button" onClick={logout} disabled={busy}>Log out</button>
+        <div className="dash-actions">
+          <Link href="/dashboard/digests">Digests</Link>
+          <Link href="/dashboard/notifications">Notification settings</Link>
+          <NotificationBell onUnauthorized={onUnauthorized} />
+          <button type="button" onClick={logout} disabled={busy}>Log out</button>
+        </div>
       </header>
 
       {error && <p role="alert" className="form-error">{error}</p>}

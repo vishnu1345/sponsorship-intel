@@ -4,49 +4,11 @@ Foundation for the Sponsorship Intel SaaS: a **Next.js (App Router, TypeScript)*
 a **FastAPI (Python 3.12)** backend and **PostgreSQL 17 + pgvector**, all run locally with
 Docker Compose. Only free, open-source tooling is used.
 
-> Status: Phase 10. Email/password auth (Argon2id, JWT in HttpOnly cookies, CSRF protection),
-> per-user tenant isolation, and **creator onboarding** (profile, categories, terms acceptance).
-> Instagram details are **self-reported and unverified**: there is no Instagram integration yet (the Basic
-> Display API is discontinued; a future phase will use Meta's official APIs for Business/Creator accounts).
-> Terms and privacy pages are **development placeholders**, not legal documents.
-> Phase 4 adds a shared **brand and source registry** (brands, aliases, industry / business-model taxonomy,
-> discovery sources), an idempotent seed, and a **temporary admin API key**. It is a registry only: nothing
-> crawls or fetches the registered URLs yet.
-> Phase 5 adds a deterministic **RSS crawl pipeline**: an `rss-worker` container fetches active RSS sources on a
-> schedule (SSRF-pinned HTTPS, robots.txt, conditional GET, retries with backoff) and stores normalized,
-> de-duplicated `articles` with per-run history.
-> Phase 6 adds **article processing** in a separate `article-processor` container, using **local open-source models only**
-> (no paid or remote inference): sentence-transformers embeddings (all-MiniLM-L6-v2, 384-d) stored in pgvector,
-> exact / title / semantic duplicate *candidates* (non-destructive links), spaCy entity extraction plus conservative
-> known-brand matching, many-to-many article→brand links with evidence offsets, and basic **event candidates**
-> (unverified groupings of articles about the same brand announcement).
-> Phase 7 adds the first **intelligent agent**: a bounded, **manually run** outbound discovery agent. A local model
-> (Ollama, `qwen3:1.7b`, optional Compose profile) uses ten application-controlled tools (aggregated creator demand,
-> registry, stored articles and events, registered RSS refresh, optional SearXNG search, allow-listed page fetch) under
-> hard budgets, and may store **one** evidence-backed discovery candidate for **human review**, or finish without one.
-> Evidence is verified against what the tools actually returned; brands are never created automatically; nothing is
-> published to creators. No paid APIs, no scheduling, no matching or outreach.
-> Phase 8 adds a **hierarchical niche taxonomy** (curated brand↔niche links, never auto-assigned), **versioned
-> multilingual embeddings** (`paraphrase-multilingual-MiniLM-L12-v2`, 384-d, explicit active version, controlled
-> backfill → calibrate → activate → rollback), brand and niche embeddings, partial **HNSW** indexes, and
-> `GET /search`: separate ranked lists of articles, brands and niches in `keyword`, `semantic` or `hybrid`
-> (reciprocal rank fusion) mode. Keyword search works without the model.
-> Phase 9 adds **explainable, personalized sponsorship opportunity recommendations** ("leads"). A `matching-worker`
-> scores **reviewed** brand events (never pending, rejected or duplicate candidates) for every onboarded creator:
-> a creator-independent, evidence-based **intent** score, a creator-specific **compatibility** score (category →
-> industry map, private creator embedding vs event/brand embeddings, curated niches and creator keywords) and
-> **freshness**, combined as `0.40·intent + 0.45·compatibility + 0.15·freshness` with minimum intent and
-> compatibility thresholds. Every lead carries a full breakdown and deterministic, evidence-based reasons. Scores are
-> **ranking scores, not probabilities** of sponsorship, collaboration or revenue. Creators read their own leads and
-> give feedback at `/creators/me/leads`; nothing is sent to anyone (no notifications, no outreach).
-> Phase 10 adds the **creator research workspace**: an Opportunities section on `/dashboard` (filters, pagination,
-> explicit collaboration vs potential opportunity vs brand intelligence) and a detail page
-> `/dashboard/opportunities/[leadId]` with the brand overview, opportunity dates (known vs fallback), the score
-> breakdown as an **experimental ranking indicator**, safely rendered evidence, **public brand contacts** with
-> provenance, verification status and a deterministic suitability order, and a **manual CRM**: one private
-> creator–brand relationship per brand (stages new → researching → contacted → awaiting reply → interested /
-> not interested → closed, with history) plus private research notes. Contacts are added only from verifiable public
-> sources (no guessing, no SMTP probing); nothing is sent, and copying or opening a contact never changes the stage.
+> **Status:** Phases 1–10 complete (auth and tenancy, onboarding, registry, RSS crawler, article processing,
+> discovery agent, search, matching/leads, research workspace and manual CRM). See
+> [docs/PROGRESS.md](docs/PROGRESS.md) for phase status, decisions and limitations.
+> Instagram data is self-reported and unverified; legal pages are placeholders; nothing is sent to anyone;
+> scores are ranking indicators, not probabilities.
 
 ## Quick start
 
@@ -103,6 +65,10 @@ docker compose --profile e2e exec -T -e E2E_PASSWORD="$E2E_PASSWORD" e2e-backend
 cd frontend && E2E_RESEARCH_BASE_URL=http://localhost:3100 \
   E2E_RERUN_CMD="cd .. && docker compose --profile e2e exec -T e2e-backend python -m tests.e2e_fixtures rematch" \
   npx playwright test e2e/research.spec.ts
+
+# Digests and notifications (Phase 11): the digest-worker simulates email by default (nothing is sent).
+# Dev inbox: set EMAIL_PROVIDER=smtp SMTP_HOST=mailpit in .env, `docker compose up -d mailpit digest-worker`, open http://127.0.0.1:8025
+docker compose exec backend pytest -v tests/test_digest_unit.py tests/test_digest_service.py tests/test_notifications_api.py
 ```
 
 ## URLs
@@ -125,11 +91,7 @@ cd frontend && E2E_RESEARCH_BASE_URL=http://localhost:3100 \
 
 All published ports bind to `127.0.0.1` only.
 
-See [CLAUDE.md](CLAUDE.md) for architecture decisions, environment variables, migrations, the
-auth/cookie/CSRF design, tenant isolation rules, the creator profile schema, onboarding redirects,
-category taxonomy, terms tracking, the brand/source registry (schema, normalization and duplicate policy,
-taxonomy, source types, seed data, admin key, guidance for future crawlers), curl examples, security limitations
-and troubleshooting.
+See [docs/README.md](docs/README.md) for the documentation index (architecture, security, development commands, per-phase design, limitations).
 
 ### Crawler: what was collected
 
@@ -150,7 +112,7 @@ docker compose exec postgres psql -U sponsorship -d sponsorship_intel -c \
 ```
 
 Embedding/duplicate thresholds and event grouping are **experimental**: event candidates are not verified
-events and not sponsorship opportunities. See CLAUDE.md "Phase 6" for the pipeline, schema, SQL and limits.
+events and not sponsorship opportunities. See docs/phases/phase-06-article-processing.md for the pipeline, schema, SQL and limits.
 
 ### Discovery agent: runs and candidates
 
@@ -162,7 +124,7 @@ docker compose exec backend python -m app.agents.review decide <id> accept|rejec
 ```
 
 Candidates are unverified research output (`pending_review`); `sponsorship_confirmed` can only be set by a human
-reviewer. See CLAUDE.md "Phase 7" for the tools, budgets, validation rules, schema and limits.
+reviewer. See docs/phases/phase-07-discovery-agent.md for the tools, budgets, validation rules, schema and limits.
 
 ### Search (Phase 8)
 
@@ -177,7 +139,7 @@ curl -s -b jar.txt "http://localhost:3000/api/search?q=gaming&type=articles&indu
 The response has separate `articles`, `brands` and `niches` arrays (never one mixed ranking) plus the mode actually
 used, the embedding version and scores. Cosine similarity is a ranking signal, **not a probability** of relevance
 or sponsorship intent. If the query-embedding service is down, hybrid search degrades to keyword search
-(`semantic_available: false`); `mode=semantic` answers 503. See CLAUDE.md "Phase 8".
+(`semantic_available: false`); `mode=semantic` answers 503. See docs/phases/phase-08-taxonomy-search.md.
 
 ### Leads (Phase 9)
 
@@ -204,7 +166,7 @@ curl -s -b jar.txt -X PUT http://localhost:3000/api/creators/me/matching-profile
 
 Leads are private to their creator (ownership from the session, never from a client-supplied id; others' leads
 answer 404). `last_notified_at` is never set by matching or viewing; a 14-day notification cooldown only affects
-`notification_eligible`. See CLAUDE.md "Phase 9" for the formulas, configuration, evaluation and limits.
+`notification_eligible`. See docs/phases/phase-09-matching-leads.md for the formulas, configuration, evaluation and limits.
 
 ### Admin API example
 

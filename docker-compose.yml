@@ -65,6 +65,8 @@ services:
       CONTACTS_RATE_LIMIT_MAX: ${CONTACTS_RATE_LIMIT_MAX:-30}
       CONTACTS_RATE_LIMIT_WINDOW_SECONDS: ${CONTACTS_RATE_LIMIT_WINDOW_SECONDS:-60}
       CONTACT_FRESHNESS_DAYS: ${CONTACT_FRESHNESS_DAYS:-90}
+      NOTIFICATIONS_RATE_LIMIT_MAX: ${NOTIFICATIONS_RATE_LIMIT_MAX:-120}
+      NOTIFICATIONS_RATE_LIMIT_WINDOW_SECONDS: ${NOTIFICATIONS_RATE_LIMIT_WINDOW_SECONDS:-60}
       SEARCH_HNSW_EF_SEARCH: ${SEARCH_HNSW_EF_SEARCH:-64}
     ports:
       - "127.0.0.1:${BACKEND_HOST_PORT:-8000}:8000"
@@ -132,6 +134,47 @@ services:
         condition: service_healthy
       backend:
         condition: service_healthy
+    stop_grace_period: 60s
+    restart: unless-stopped
+
+  digest-worker:
+    # Phase 11: generates due sponsorship digests (in-app + opt-in email) and drains the email outbox.
+    # EMAIL_PROVIDER=console (default) SIMULATES: nothing is sent. smtp = any server you configure (Mailpit in dev).
+    build:
+      context: ./backend
+      target: dev
+    command: ["python", "-m", "app.workers.digest_worker"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      TEST_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}_test
+      RUN_MIGRATIONS: "false"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env (see .env.example)}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:3000}
+      DIGEST_MIN_SCORE: ${DIGEST_MIN_SCORE:-60}
+      DIGEST_MAX_LEADS: ${DIGEST_MAX_LEADS:-5}
+      DIGEST_POLL_INTERVAL_SECONDS: ${DIGEST_POLL_INTERVAL_SECONDS:-60}
+      DIGEST_GENERATION_BATCH: ${DIGEST_GENERATION_BATCH:-50}
+      DIGEST_DISPATCH_BATCH: ${DIGEST_DISPATCH_BATCH:-20}
+      DIGEST_MAX_ATTEMPTS: ${DIGEST_MAX_ATTEMPTS:-3}
+      DIGEST_RETRY_BACKOFF_SECONDS: ${DIGEST_RETRY_BACKOFF_SECONDS:-300}
+      DIGEST_STALE_AFTER_SECONDS: ${DIGEST_STALE_AFTER_SECONDS:-600}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-console}
+      EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-digest@sponsorship-intel.invalid}
+      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-Sponsorship Intel}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
+      SMTP_USE_SSL: ${SMTP_USE_SSL:-false}
+      SMTP_TIMEOUT_SECONDS: ${SMTP_TIMEOUT_SECONDS:-15}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    # SIGTERM -> finish the email in flight (bounded by SMTP_TIMEOUT_SECONDS), release unprocessed claims, exit.
     stop_grace_period: 60s
     restart: unless-stopped
 

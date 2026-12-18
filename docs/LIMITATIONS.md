@@ -1,0 +1,72 @@
+# Known limitations
+
+_Moved verbatim from the former CLAUDE.md._
+
+## Known limitations
+
+- Phase 10 (contacts and CRM):
+  - **Contacts are manual/seed only.** No crawler, agent or enrichment provider writes contacts yet; real contacts
+    exist only for Mamaearth and boAt (support channels and official social profiles: neither publishes a
+    partnership contact on the pages checked; Zivame's site refused verification, so it has none). Source
+    verification is a one-time manual observation; nothing re-checks it, so contacts simply turn stale after 90 days.
+  - **No deliverability or identity checks:** syntax and domain policy only; personal webmail domains are refused by a
+    fixed list. A named person or role is accepted only with a source URL, but the source itself is not fetched.
+  - **Suitability is a fixed ordering** by documented purpose (not learned, not a probability of a reply).
+  - **CRM:** one shared stage per brand (no per-opportunity stages, no deals, no reminders, no Kanban); contact dates
+    are creator-reported; notes have no full-text search or export; the contacts rate limit and the leads rate limit
+    are in-process (reset on restart, per API process).
+  - **Frontend:** no settings UI for the matching profile; logos are loaded from registry URLs (none are seeded);
+    the detail page reads the breakdown structure of scoring version m9.1.
+
+- Dev-only setup: Next.js runs `next dev`; no production frontend image or reverse proxy yet.
+- Auth is development-grade (see "Development-only security limitations" and "Future production improvements").
+- `notes` is a temporary demo model.
+- Instagram data is self-reported only; no verified Instagram connection. Legal pages are placeholders.
+- No profile settings/edit UI (the API supports updates). No re-acceptance flow for new terms versions.
+- Registry: admin access is a single temporary shared key (no per-admin identity, roles, rotation or audit log);
+  no admin UI, no merge/delete endpoints, no change history; possible duplicates are only reported.
+  `canonical_domain` keeps subdomains (no public-suffix list). Name search is a normalized substring match
+  (no fuzzy/phonetic matching). Seed URLs were verified once and may go stale. Nothing fetches sources yet;
+  robots.txt, terms, rate limiting and fetch-time SSRF protection are enforced by the Phase 5 RSS crawler.
+- RSS crawler:
+  - **Network security:** egress is not restricted at the network layer. The SSRF guard is in the
+    application, and the worker shares the Compose network with Postgres and the backend. Production
+    should run it in an egress-only network with a deny-by-default firewall or egress proxy. DNS uses
+    the container resolver (no DNSSEC). Robots and politeness state are in process memory.
+  - **Data and dedup:** no cross-domain, syndicated or semantic dedup; `http` and `https` variants of
+    one URL are distinct. Summaries come from feed text only (no page fetch). Atom entries without
+    `<published>` get NULL dates.
+  - **Operations:** no retention policy for `articles` and `crawl_runs`; no metrics or alerting
+    beyond logs and `crawl_runs`; synchronous and single process.
+  - **Terms of use:** each site's terms are not checked automatically. An admin must review them
+    before registering a feed.
+- Article processing:
+  - **Thresholds are uncalibrated** (0.95 duplicates, 0.75 events, 72 h windows): only a small synthetic probe and
+    the 112 real articles support them. Event candidates are unverified and must never be shown as sponsorship
+    opportunities.
+  - **NER quality:** `en_core_web_sm` is small and English-only; it often tags brands as PERSON, misses Indian
+    company names and tags noise (`AI`, `EU`, `CMO`) as organizations. Registered brands rely on the matcher.
+    Hindi/Hinglish text is not handled.
+  - **Brand matching:** exact names/aliases only (no fuzzy matching, transliteration or possessive variants in NER
+    spans). Single-word brands written in lowercase (`mamaearth`) are not matched; a brand named after a common word
+    (e.g. "Apple") would still match the capitalized word. Re-processing does not remove an event membership whose
+    brand link disappeared after a registry edit.
+  - **Embeddings:** title + feed summary only (no article body); 256-token limit (MiniLM) / 128 (multilingual);
+    persist transactions are serialized by one advisory lock.
+  - **Operations:** the `processor` image is large (CPU torch, 2.2 GB); weights download from the Hugging Face Hub on
+    first start; no retention policy for derived tables; `processing_attempts` counts every claim (a manual reset to
+    `pending` does not zero it, `--retry-failed`/`--reprocess-stale` do).
+
+- Digests and notifications (Phase 11):
+  - **Email is development-grade:** only the console simulator and a plain SMTP client (tested against a local fake
+    server and Mailpit). No production provider, SPF/DKIM/DMARC setup, bounce/complaint handling or suppression feedback.
+    A server-accepted email (`sent`) does not prove inbox placement.
+  - **Delivery guarantees:** no exactly-once claim. A crash between the SMTP reply and the outcome commit, or a dropped
+    connection during DATA, leaves the delivery `unknown` (not retried, cooldown not moved, so the lead may reappear). A
+    consent withdrawal that lands after the delivery was marked `sending` (seconds) cannot stop that email.
+  - **Unsubscribe tokens** are stateless and never expire (so old emails keep working); rotating `JWT_SECRET` invalidates
+    them. The public unsubscribe endpoint is rate limited per client address in process memory only.
+  - **Selection:** min score and max leads are operator settings (not per user); "unchanged" is a material-field hash, not
+    a semantic diff; creators in the `contacted`/`awaiting_reply`/`interested` CRM stages are deliberately not re-notified.
+  - **Operations:** no retention for digests/notifications/deliveries; a single poll tick (default 60 s) bounds delivery
+    precision; no metrics/alerting beyond logs and the delivery tables; timezone names come from the platform tz database.
