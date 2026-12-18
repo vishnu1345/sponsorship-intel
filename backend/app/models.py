@@ -1042,8 +1042,18 @@ class EventIntentScore(Base):
 
 LEAD_STATUSES = ("active", "saved", "dismissed", "expired", "withdrawn")
 LEAD_TIERS = ("high", "medium", "low")
-LEAD_FEEDBACK_ACTIONS = ("save", "unsave", "dismiss", "restore", "relevant", "not_relevant", "clear_relevance")
-RELEVANCE_FEEDBACK = ("relevant", "not_relevant")
+LEAD_FEEDBACK_ACTIONS = ("save", "unsave", "dismiss", "restore", "relevant", "not_relevant", "unsure",
+                         "clear_relevance", "set_outcome")
+# Phase 13: lead_feedback rows carry a kind. action = save/unsave/dismiss/restore; relevance = recommendation relevance
+# (value NULL = cleared); outcome = what happened with the opportunity. Relevance (was the RECOMMENDATION good?) and
+# outcome (how did OUTREACH go?) are separate concepts and never derive from each other.
+FEEDBACK_KINDS = ("action", "relevance", "outcome")
+OPPORTUNITY_OUTCOMES = ("not_pursued", "awaiting_response", "no_response", "brand_declined", "positive_response",
+                        "deal_secured", "other")
+FEEDBACK_REASONS = ("niche_mismatch", "audience_mismatch", "outdated_opportunity", "incorrect_brand_information",
+                    "unsuitable_contact", "budget_mismatch", "other")
+FEEDBACK_SOURCES = ("creator_reported", "platform_verified")
+RELEVANCE_FEEDBACK = ("relevant", "not_relevant", "unsure")
 MATCHING_RUN_STATUSES = ("running", "completed", "partial", "failed")
 
 
@@ -1112,6 +1122,7 @@ class Lead(TimestampMixin, Base):
         CheckConstraint(_in_list("tier", LEAD_TIERS), name="ck_leads_tier"),
         CheckConstraint("relevance_feedback IS NULL OR " + _in_list("relevance_feedback", RELEVANCE_FEEDBACK),
                         name="ck_leads_relevance_feedback"),
+        CheckConstraint("outcome IS NULL OR " + _in_list("outcome", OPPORTUNITY_OUTCOMES), name="ck_leads_outcome"),
         CheckConstraint("intent_score BETWEEN 0 AND 100 AND compatibility_score BETWEEN 0 AND 100 "
                         "AND freshness_score BETWEEN 0 AND 100 AND score BETWEEN 0 AND 100", name="ck_leads_score_ranges"),
         CheckConstraint("last_scored_at >= first_matched_at", name="ck_leads_scored_order"),
@@ -1141,6 +1152,8 @@ class Lead(TimestampMixin, Base):
     status_changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     relevance_feedback: Mapped[str | None] = mapped_column(Text)
     feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    outcome: Mapped[str | None] = mapped_column(Text)  # Phase 13: current creator-reported outcome (history in lead_feedback)
+    outcome_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     first_matched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_scored_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # set ONLY on real delivery
@@ -1154,6 +1167,11 @@ class LeadFeedback(Base):
         ForeignKeyConstraint(["lead_id", "creator_id"], ["leads.id", "leads.creator_id"], ondelete="CASCADE",
                              name="fk_lead_feedback_lead_creator"),
         CheckConstraint(_in_list("action", LEAD_FEEDBACK_ACTIONS), name="ck_lead_feedback_action"),
+        CheckConstraint(_in_list("kind", FEEDBACK_KINDS), name="ck_lead_feedback_kind"),
+        CheckConstraint(_in_list("source", FEEDBACK_SOURCES), name="ck_lead_feedback_source"),
+        CheckConstraint("kind <> 'outcome' OR value IS NOT NULL", name="ck_lead_feedback_outcome_value"),
+        CheckConstraint("note IS NULL OR char_length(note) <= 1000", name="ck_lead_feedback_note_len"),
+        CheckConstraint("cardinality(reason_codes) <= 4", name="ck_lead_feedback_reasons_max"),
         Index("ix_lead_feedback_lead_created", "lead_id", "created_at"),
         Index("ix_lead_feedback_creator_id", "creator_id"),
     )
@@ -1163,6 +1181,14 @@ class LeadFeedback(Base):
     creator_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     action: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    # --- Phase 13 (all nullable/defaulted so earlier rows stay valid; they have no snapshot) ---
+    kind: Mapped[str] = mapped_column(Text, nullable=False, server_default="action")
+    value: Mapped[str | None] = mapped_column(Text)  # relevance value / outcome value
+    reason_codes: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default="{}")
+    note: Mapped[str | None] = mapped_column(Text)  # PRIVATE to the creator; never shown to anyone else
+    source: Mapped[str] = mapped_column(Text, nullable=False, server_default="creator_reported")
+    # The recommendation AS THE CREATOR SAW IT: score, tier, scoring version, breakdown, lead status, CRM stage.
+    score_snapshot: Mapped[dict | None] = mapped_column(JSONB)
 
 
 class MatchingRun(Base):

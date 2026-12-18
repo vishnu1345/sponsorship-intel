@@ -216,6 +216,7 @@ sponsorship-intel/
 │   │                          #   0010 notification_preferences, digests, digest_items, notification_deliveries,
 │   │                          #   notification_outbox, notifications
 │   │                          #   0011 pitches (one current draft per lead)
+│   │                          #   0012 lead_feedback (+kind/value/reasons/note/source/score_snapshot), leads.outcome
 │   ├── tests/                 # conftest (isolated _test DB), test_health, test_auth, test_notes, test_profile,
 │   │                          #   test_registry_{normalization,schema,brands,sources,seed},
 │   │                          #   test_crawler_{normalize,fetch,netsafe,service}, test_rss_worker,

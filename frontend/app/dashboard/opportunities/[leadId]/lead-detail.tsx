@@ -19,6 +19,7 @@ import { useSession } from "@/lib/use-session";
 
 import ContactsSection from "./contacts";
 import CrmSection from "./crm";
+import FeedbackSection from "./feedback";
 import PitchSection from "./pitch";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -115,6 +116,7 @@ export default function LeadDetailView() {
           <WhyThisMatches lead={lead} />
           <EvidenceSection lead={lead} />
           <PitchSection leadId={lead.id} onUnauthorized={onUnauthorized} />
+          <FeedbackSection leadId={lead.id} onUnauthorized={onUnauthorized} />
         </div>
 
         <aside className="detail-side">

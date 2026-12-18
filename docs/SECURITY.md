@@ -2,6 +2,13 @@
 
 _Moved verbatim from the former CLAUDE.md._
 
+## Feedback and outcomes (Phase 13)
+
+Feedback rows are bound to the lead's creator by composite FK; every endpoint resolves the lead through the caller's own profile
+(others get 404) and writes need CSRF. Notes are plain text (≤1000, control characters rejected), private to the owner, returned
+only by the feedback endpoint and never placed in digests, notifications, logs or any shared view. Outcomes are always
+`creator_reported`; no endpoint can set `platform_verified`.
+
 ## Pitch drafts (Phase 12)
 
 Tenant-owned `pitches` rows (`user_id` + composite FK to the creator's lead); every query filters on the token's user, others get 404;

@@ -42,7 +42,7 @@ export type LeadSummary = {
   sponsorship_note: string;
   reasons: Explanation[];
   status: LeadStatus;
-  relevance_feedback: "relevant" | "not_relevant" | null;
+  relevance_feedback: "relevant" | "not_relevant" | "unsure" | null;
   notification_eligible: boolean;
   first_matched_at: string;
   last_scored_at: string;

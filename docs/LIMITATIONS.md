@@ -57,6 +57,12 @@ _Moved verbatim from the former CLAUDE.md._
     first start; no retention policy for derived tables; `processing_attempts` counts every claim (a manual reset to
     `pending` does not zero it, `--retry-failed`/`--reprocess-stale` do).
 
+- Feedback and outcomes (Phase 13):
+  - Self-reported and unverified; no reminders (prompts appear only when the lead page is opened); one current relevance and one
+    current outcome per lead (older values live in the history); outcomes are per lead while the CRM stage is per brand.
+  - Pre-`0012` relevance history rows have no score snapshot. Feedback is not used for ranking or learning (FEEDBACK_LEARNING.md).
+  - History is capped to the newest 50 in the API; the lead list shows `unsure` only as stored data (no badge).
+
 - Pitch drafts (Phase 12):
   - **Small local model:** qwen3:1.7b drafts can be generic or stiff and are slow on CPU-only hosts (tens of seconds). Validation blocks
     unsupported numbers/links/claims, not every awkward or subtly wrong sentence: creators must review. A conservative template is the fallback.

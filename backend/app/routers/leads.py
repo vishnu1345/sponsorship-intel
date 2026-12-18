@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from app import crm
+from app import crm, feedback
 from app.config import Settings, get_settings
 from app.deps import AuthContext, CurrentUser, DbSession, require_csrf
 from app.matching.notifications import is_notification_eligible, notification_eligible_clause
@@ -307,7 +307,7 @@ def get_lead(lead_id: uuid.UUID, user: CurrentUser, db: DbSession,
 
 class FeedbackIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["save", "unsave", "dismiss", "restore", "relevant", "not_relevant", "clear_relevance"]
+    action: Literal["save", "unsave", "dismiss", "restore", "relevant", "not_relevant", "unsure", "clear_relevance"]
 
 
 @router.post("/leads/{lead_id}/feedback")
@@ -335,10 +335,11 @@ def post_feedback(lead_id: uuid.UUID, body: FeedbackIn, ctx: Annotated[AuthConte
         if target != lead.status:
             lead.status, lead.status_changed_at, changed = target, now, True
     else:
-        target = None if a == "clear_relevance" else a
-        if target != lead.relevance_feedback:
-            lead.relevance_feedback, lead.feedback_at, changed = target, now, True
-    if changed:
+        # Shared with the Phase 13 detail endpoints: snapshot + history. Value-only: existing reasons/notes are kept.
+        rel0 = crm.get_relationship(db, lead.creator_id, lead.brand_id)
+        changed = feedback.set_relevance(db, lead, rel0, None if a == "clear_relevance" else a, [], None, now,
+                                         with_details=False)
+    if changed and a in ("save", "unsave", "dismiss", "restore"):
         db.add(LeadFeedback(lead_id=lead.id, creator_id=profile.id, action=a, created_at=now))
     db.commit()
     db.refresh(lead)

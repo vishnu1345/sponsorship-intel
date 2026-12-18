@@ -16,6 +16,8 @@
 | phases/phase-09-matching-leads.md | Scoring, matching worker, leads, feedback |
 | phases/phase-10-research-crm.md | Opportunity pages, brand contacts, manual CRM |
 | phases/phase-11-digests-notifications.md | Digests, in-app notifications, email outbox/delivery, unsubscribe |
+| phases/phase-13-feedback-outcomes.md | Relevance feedback, outcomes, reasons, private notes, score snapshots |
+| FEEDBACK_LEARNING.md | How feedback could support offline evaluation / tuning later (design notes only) |
 | phases/phase-12-pitch-drafts.md | On-demand pitch drafts: local LLM + template fallback, editing, revisions |
 
 Phases 1–2 (scaffold, auth, tenancy) are covered by ARCHITECTURE.md and SECURITY.md.
