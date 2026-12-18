@@ -53,6 +53,21 @@ class Settings(BaseSettings):
     contacts_rate_limit_window_seconds: int = Field(default=60, gt=0)
     notifications_rate_limit_max: int = Field(default=120, ge=0)  # per user per window (Phase 11); 0 disables
     notifications_rate_limit_window_seconds: int = Field(default=60, gt=0)
+    # --- Pitch drafting (Phase 12): local inference only (Ollama); `disabled` always uses the template ---------------
+    pitch_llm_provider: Literal["ollama", "disabled"] = "ollama"
+    ollama_base_url: str = Field(default="http://ollama:11434", max_length=200)
+    ollama_model: str = Field(default="qwen3:1.7b", min_length=1, max_length=100)
+    ollama_num_ctx: int = Field(default=8192, ge=2048, le=131072)
+    pitch_llm_timeout_seconds: float = Field(default=90.0, gt=0, le=600)  # TOTAL budget across attempts
+    pitch_llm_max_attempts: int = Field(default=2, ge=1, le=4)  # transient errors and invalid outputs
+    # Grammar-constrained decoding (Ollama `format` = JSON schema) stalled/timed out on small CPU-only hosts; off by
+    # default: the prompt asks for JSON and Pydantic validates it either way.
+    pitch_constrained_output: bool = False
+    pitch_max_output_tokens: int = Field(default=500, ge=100, le=4000)
+    pitch_max_concurrent: int = Field(default=2, ge=1, le=16)  # generations in flight per API process
+    pitch_stale_seconds: int = Field(default=180, ge=10, le=3600)  # a 'generating' row older than this is abandoned
+    pitch_rate_limit_max: int = Field(default=10, ge=0)  # generations per user per window; 0 disables
+    pitch_rate_limit_window_seconds: int = Field(default=600, gt=0)
     contact_freshness_days: int = Field(default=90, ge=1, le=3650)  # source_verified older than this -> stale
     search_candidate_pool: int = Field(default=50, ge=5, le=200)
     search_rrf_k: int = Field(default=60, ge=1, le=1000)

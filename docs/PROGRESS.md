@@ -16,6 +16,7 @@ Keep this file short and current: update it whenever a phase lands or a decision
 | 9 | `matching-worker`: explainable leads (0.40 intent + 0.45 compatibility + 0.15 freshness) from reviewed events, feedback | phase-09 |
 | 10 | Research workspace on `/dashboard`, opportunity detail, public brand contacts with provenance, manual CRM + notes | phase-10 |
 | 11 | `digest-worker`: opt-in weekly/daily digests (in-app bell + email via outbox), console/SMTP providers, scoped unsubscribe | phase-11 |
+| 12 | On-demand pitch drafts on the lead page: local-LLM draft with validated output, labelled template fallback, revision-checked edits | phase-12 |
 
 ## Key decisions (still binding)
 - Free/local only: no paid APIs, no remote inference.
@@ -25,7 +26,7 @@ Keep this file short and current: update it whenever a phase lands or a decision
 - Nothing is sent to brands (no outreach). Creators get in-app digests, and email only after explicit opt-in; the default email provider is `console` (simulates). No production email delivery is configured or authorized; Mailpit is dev-only.
 - Notification cooldown moves only on a qualifying delivery (in-app persisted or SMTP-accepted email); simulated/failed/unknown never count. Delivery is at-least-once for definite failures and at-most-once for ambiguous SMTP outcomes: no exactly-once claim.
 - Instagram data is self-reported; no Meta integration yet. Legal pages are placeholders.
-- Migrations run at backend start (`alembic upgrade head`); latest migration `0010`.
+- Migrations run at backend start (`alembic upgrade head`); latest migration `0011`.
 
 ## Current limitations (summary; full list in LIMITATIONS.md)
 - Dev-grade auth: no JWT revocation, in-process rate limits, single shared admin key, no admin UI/audit log.
@@ -33,6 +34,7 @@ Keep this file short and current: update it whenever a phase lands or a decision
 - Thresholds (duplicates, events, scoring) are uncalibrated against real data; NER is small and English-only.
 - Contacts are manual/seed only; CRM has one stage per brand, no reminders/deals.
 - `notes` is a temporary demo model to remove.
+- Pitch drafts are text for the creator to send themselves; generation never changes CRM state, never auto-runs, never overwrites creator edits without explicit confirmation (phase-12).
 - Digests: see LIMITATIONS.md (no bounce/complaint handling, tokens never expire, notification/digest rows have no retention policy).
 
 ## Upcoming work (not started; confirm scope before starting)

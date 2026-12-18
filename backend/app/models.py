@@ -1507,3 +1507,53 @@ class Notification(Base):
     body: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# =============================================================================================
+# Phase 12: personalized pitch drafts. One CURRENT draft per lead (UNIQUE lead_id), tenant-owned (user_id) and bound
+# to the lead's creator by a composite FK. Drafts are text for the creator to review, edit and send THEMSELVES: the
+# platform sends nothing and a draft never changes CRM state.
+# =============================================================================================
+PITCH_GENERATION_STATUSES = ("generating", "succeeded", "failed")  # status of the LAST generation attempt
+PITCH_METHODS = ("llm", "template")
+
+
+class Pitch(TimestampMixin, Base):
+    __tablename__ = "pitches"
+    __table_args__ = (
+        ForeignKeyConstraint(["lead_id", "creator_id"], ["leads.id", "leads.creator_id"], ondelete="CASCADE",
+                             name="fk_pitches_lead_creator"),
+        UniqueConstraint("lead_id", name="uq_pitches_lead"),  # one current pitch per lead
+        CheckConstraint(_in_list("generation_status", PITCH_GENERATION_STATUSES), name="ck_pitches_status"),
+        CheckConstraint("generation_method IS NULL OR " + _in_list("generation_method", PITCH_METHODS),
+                        name="ck_pitches_method"),
+        CheckConstraint("(subject IS NULL) = (body IS NULL)", name="ck_pitches_text_together"),
+        CheckConstraint("generation_status <> 'succeeded' OR (subject IS NOT NULL AND generation_method IS NOT NULL)",
+                        name="ck_pitches_succeeded_has_text"),
+        CheckConstraint("subject IS NULL OR char_length(subject) BETWEEN 1 AND 200", name="ck_pitches_subject_len"),
+        CheckConstraint("body IS NULL OR char_length(body) BETWEEN 1 AND 4000", name="ck_pitches_body_len"),
+        CheckConstraint("revision >= 1", name="ck_pitches_revision"),
+        Index("ix_pitches_user", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE", name="fk_pitches_user"), nullable=False)
+    creator_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    lead_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    subject: Mapped[str | None] = mapped_column(Text)
+    body: Mapped[str | None] = mapped_column(Text)
+    generation_status: Mapped[str] = mapped_column(Text, nullable=False, server_default="generating")
+    generation_method: Mapped[str | None] = mapped_column(Text)  # llm | template (of the current text)
+    provider: Mapped[str | None] = mapped_column(Text)  # ollama | template
+    model: Mapped[str | None] = mapped_column(Text)
+    prompt_version: Mapped[str | None] = mapped_column(Text)
+    fallback_reason: Mapped[str | None] = mapped_column(Text)  # why a template was used instead of the model
+    error_code: Mapped[str | None] = mapped_column(Text)  # last failed attempt (sanitized code; draft kept)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")  # optimistic concurrency
+    creator_edited: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    generation_token: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))  # guards stale finishers
+    generation_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    generated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    grounding: Mapped[dict | None] = mapped_column(JSONB)  # what the draft was based on (no creator contact data)

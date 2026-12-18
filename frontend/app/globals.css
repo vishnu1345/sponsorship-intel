@@ -194,3 +194,9 @@ blockquote { border-left: 3px solid #8887; padding-left: 0.75rem; margin: 0.4rem
 .channels { list-style: none; display: grid; gap: 0.25rem; margin: 0.75rem 0 1rem; }
 .settings-form { max-width: 460px; }
 .settings-form .check { flex-direction: row; align-items: center; gap: 0.5rem; }
+
+/* Phase 12: pitch draft editor */
+.pitch-form { display: flex; flex-direction: column; gap: 0.75rem; margin: 0.75rem 0; }
+.pitch-form label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.875rem; font-weight: 600; }
+.pitch-form input { width: 100%; font: inherit; padding: 0.5rem 0.6rem; border: 1px solid #8886; border-radius: 6px; background: var(--background); color: inherit; }
+.pitch-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }

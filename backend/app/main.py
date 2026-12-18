@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
-from app.routers import auth, brands, contacts, discovery, leads, meta, niches, notes, notifications, search, sources, users
+from app.routers import auth, brands, contacts, discovery, leads, meta, niches, notes, notifications, pitches, search, sources, users
 
 logger = logging.getLogger("app")
 
@@ -28,6 +28,7 @@ app.include_router(leads.router)
 app.include_router(contacts.router)
 app.include_router(niches.router)
 app.include_router(notifications.router)
+app.include_router(pitches.router)
 
 
 @app.exception_handler(RequestValidationError)

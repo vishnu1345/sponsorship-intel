@@ -57,6 +57,16 @@ _Moved verbatim from the former CLAUDE.md._
     first start; no retention policy for derived tables; `processing_attempts` counts every claim (a manual reset to
     `pending` does not zero it, `--retry-failed`/`--reprocess-stale` do).
 
+- Pitch drafts (Phase 12):
+  - **Small local model:** qwen3:1.7b drafts can be generic or stiff and are slow on CPU-only hosts (tens of seconds). Validation blocks
+    unsupported numbers/links/claims, not every awkward or subtly wrong sentence: creators must review. A conservative template is the fallback.
+  - **Memory/time on small hosts:** with the default `OLLAMA_NUM_CTX=8192` the Ollama runner was OOM-killed on a 4 GB Docker VM
+    shared with the other services; `OLLAMA_NUM_CTX=3072` produced a real draft in ~42 s. A 90 s budget can time out on such hosts
+    (raise `PITCH_LLM_TIMEOUT_SECONDS`); the creator then gets the template or keeps the existing draft.
+  - **Constrained JSON decoding** (Ollama `format` schema) stalled/timed out on the CPU-only Docker VM, so it is off by default.
+  - Generation is request-scoped (not a queue); concurrency cap and rate limiter are per API process. One current draft per lead,
+    no draft history; the audience figure is self-reported. Real-model quality was checked on synthetic data only.
+
 - Digests and notifications (Phase 11):
   - **Email is development-grade:** only the console simulator and a plain SMTP client (tested against a local fake
     server and Mailpit). No production provider, SPF/DKIM/DMARC setup, bounce/complaint handling or suppression feedback.

@@ -121,6 +121,9 @@ curl -s -X PATCH -H "X-Admin-API-Key: $ADMIN_API_KEY" -H 'Content-Type: applicat
 docker compose exec backend pytest -v tests/test_contacts.py tests/test_crm.py
 docker compose --profile e2e up -d --build --wait e2e-backend e2e-frontend      # SYNTHETIC research e2e (see README)
 
+# Pitch drafts (see phase-12): mocked inference in CI; live check needs `docker compose --profile llm up -d ollama` + the model
+docker compose exec backend pytest -v tests/test_pitches.py
+
 # Digests and notifications (see "Phase 11")
 docker compose logs -f digest-worker
 docker compose exec backend pytest -v tests/test_digest_unit.py tests/test_digest_service.py tests/test_notifications_api.py

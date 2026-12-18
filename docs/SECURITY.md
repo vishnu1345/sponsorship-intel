@@ -2,6 +2,13 @@
 
 _Moved verbatim from the former CLAUDE.md._
 
+## Pitch drafts (Phase 12)
+
+Tenant-owned `pitches` rows (`user_id` + composite FK to the creator's lead); every query filters on the token's user, others get 404;
+writes need CSRF; GET never generates. Article/event/brand text is untrusted: cleaned, bounded, instruction-like items dropped,
+labelled `untrusted_*` for the model, and the model's JSON is validated and rejected if it adds links, addresses, unsupported numbers or
+claims. Drafts are plain text, rendered as text; the creator sends them manually. Prompts/outputs are not logged.
+
 ## Digest email and unsubscribe (Phase 11)
 
 Tenant-owned notification tables carry `user_id` (CASCADE) and every API query filters on the token's user. Email goes only to

@@ -15,6 +15,8 @@ export class ApiError extends Error {
     message: string,
     /** Per-field messages from a FastAPI 422 response, keyed by body field name. */
     public fieldErrors: FieldErrors = {},
+    /** Raw `detail` of the response when it is an object ({code, message, ...}); null otherwise. */
+    public detail: Record<string, unknown> | null = null,
   ) {
     super(message);
   }
@@ -73,7 +75,9 @@ export async function apiFetch<T = unknown>(path: string, init: RequestInit = {}
   const body: unknown = await res.json().catch(() => null);
   if (!res.ok) {
     const detail = body && typeof body === "object" && "detail" in body ? (body as { detail: unknown }).detail : null;
-    throw new ApiError(res.status, messageFor(res.status, detail), res.status === 422 ? fieldErrorsFrom422(detail) : {});
+    const obj = detail && typeof detail === "object" && !Array.isArray(detail) ? (detail as Record<string, unknown>) : null;
+    const text = obj && typeof obj.message === "string" ? obj.message : messageFor(res.status, detail);
+    throw new ApiError(res.status, text, res.status === 422 ? fieldErrorsFrom422(detail) : {}, obj);
   }
   return body as T;
 }

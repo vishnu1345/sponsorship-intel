@@ -129,6 +129,11 @@ Copy `.env.example` → `.env` (git-ignored). Compose refuses to start if the DB
 | `DIGEST_POLL_INTERVAL_SECONDS` | digest-worker | `60` | Worker tick (5 – 3600). |
 | `DIGEST_GENERATION_BATCH` / `DIGEST_DISPATCH_BATCH` | digest-worker | `50` / `20` | Bounded work per tick. |
 | `DIGEST_MAX_ATTEMPTS` / `DIGEST_RETRY_BACKOFF_SECONDS` | digest-worker | `3` / `300` | Email retries (definite retryable failures only); backoff × 2^(attempt−1). |
+| `PITCH_LLM_PROVIDER` | backend | `ollama` | `ollama` (OLLAMA_* above, profile `llm`) or `disabled` (template only). See phase-12. |
+| `PITCH_LLM_TIMEOUT_SECONDS` / `PITCH_LLM_MAX_ATTEMPTS` | backend | `90` / `2` | Total model time budget and attempts per generation. |
+| `PITCH_CONSTRAINED_OUTPUT` / `PITCH_MAX_OUTPUT_TOKENS` | backend | `false` / `500` | Ollama JSON-schema decoding (opt-in) / token cap. |
+| `PITCH_MAX_CONCURRENT` / `PITCH_STALE_SECONDS` | backend | `2` / `180` | In-flight generations per API process / abandoned-claim age. |
+| `PITCH_RATE_LIMIT_MAX` / `PITCH_RATE_LIMIT_WINDOW_SECONDS` | backend | `10` / `600` | Generations per user per window (0 disables). |
 | `DIGEST_STALE_AFTER_SECONDS` | digest-worker | `600` | Claims older than this are recovered (see phase-11). |
 | `EMAIL_PROVIDER` | digest-worker | `console` | `console` simulates (nothing sent); `smtp` uses the settings below. |
 | `EMAIL_FROM_ADDRESS` / `EMAIL_FROM_NAME` | digest-worker | `digest@sponsorship-intel.invalid` / `Sponsorship Intel` | No line breaks or `<>`. |
@@ -185,6 +190,7 @@ sponsorship-intel/
 │   │   ├── workers/rss_worker.py # crawler worker (scheduled / --once / --force)
 │   │   ├── workers/article_processor.py # processing worker (scheduled / --once / --retry-failed / --reprocess-stale)
 │   │   ├── workers/matching_worker.py # matching worker (scheduled daily / --once [--creator-id | --event-id])
+│   │   ├── pitches/           # Phase 12: context builder, prompt/validation, template, generation service
 │   │   ├── notifications/     # Phase 11: config, schedule (pure), selection, service (generation/outbox/delivery), providers, templates, tokens
 │   │   ├── workers/digest_worker.py # digest worker (scheduled tick / --once [--user-id --force])
 │   │   ├── routers/notifications.py # preferences, notifications, digests, public unsubscribe
@@ -209,6 +215,7 @@ sponsorship-intel/
 │   │                          #   creator_brand_notes
 │   │                          #   0010 notification_preferences, digests, digest_items, notification_deliveries,
 │   │                          #   notification_outbox, notifications
+│   │                          #   0011 pitches (one current draft per lead)
 │   ├── tests/                 # conftest (isolated _test DB), test_health, test_auth, test_notes, test_profile,
 │   │                          #   test_registry_{normalization,schema,brands,sources,seed},
 │   │                          #   test_crawler_{normalize,fetch,netsafe,service}, test_rss_worker,
