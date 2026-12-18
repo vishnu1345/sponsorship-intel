@@ -38,6 +38,14 @@ class CrawlerSettings(BaseSettings):
     # Worker
     rss_startup_timeout_seconds: int = Field(default=300, ge=1, le=3600)
 
+    # Phase 15C: full-text enrichment of stored articles (public pages only; robots.txt; bounded)
+    content_fetch_enabled: bool = True
+    content_fetch_batch: int = Field(default=15, ge=0, le=500)
+    content_max_age_days: int = Field(default=21, ge=1, le=365)
+    content_max_attempts: int = Field(default=3, ge=1, le=10)
+    content_retry_backoff_seconds: int = Field(default=3600, ge=0, le=7 * 86_400)
+    content_max_bytes: int = Field(default=3_000_000, ge=50_000, le=20_000_000)
+
     @field_validator("rss_user_agent")
     @classmethod
     def _printable_ascii(cls, value: str) -> str:

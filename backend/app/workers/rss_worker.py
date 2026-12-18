@@ -29,6 +29,7 @@ from sqlalchemy.orm import sessionmaker
 from app import jobs
 from app.crawler.config import CrawlerSettings, get_crawler_settings
 from app.crawler.logfmt import kv
+from app.crawler.content import ContentService
 from app.crawler.service import RssCrawler
 from app.db import normalize_database_url
 
@@ -99,6 +100,22 @@ def _crawl_job(crawler: RssCrawler, params: dict):
     return result, None, None
 
 
+def _content_job(content: ContentService, params: dict):
+    limit = params.get("limit")
+    report = content.run_cycle(limit=int(limit) if isinstance(limit, int) else None)
+    if report.status == "busy":
+        return None, "busy", None
+    return report.as_dict(), None, None
+
+
+def _enrich(content: ContentService) -> None:
+    """Full-text enrichment after a crawl cycle (Phase 15C); failures never stop the crawler."""
+    try:
+        content.run_cycle()
+    except Exception:
+        logger.exception(kv("content.cycle.error"))
+
+
 def run(settings: CrawlerSettings, *, once: bool, force: bool, stop: threading.Event) -> int:
     engine = create_engine(normalize_database_url(settings.database_url), pool_pre_ping=True,
                            hide_parameters=True, pool_size=2, max_overflow=2)
@@ -106,19 +123,25 @@ def run(settings: CrawlerSettings, *, once: bool, force: bool, stop: threading.E
     try:
         if not wait_until_ready(engine, stop, settings.rss_startup_timeout_seconds):
             return 0 if stop.is_set() else 1
-        crawler = RssCrawler(sessionmaker(bind=engine, expire_on_commit=False, autoflush=False), settings,
-                             stop_event=stop)
+        sessions = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
+        crawler = RssCrawler(sessions, settings, stop_event=stop)
+        content = ContentService(sessions, settings, fetcher=crawler._fetcher, stop=stop)
         if once:
-            return 0 if crawler.run_cycle(force=force) is not None else EXIT_LOCKED
+            cycle = crawler.run_cycle(force=force)
+            _enrich(content)
+            return 0 if cycle is not None else EXIT_LOCKED
         logger.info(kv("worker.scheduled", interval_s=settings.rss_crawl_interval_seconds))
         while not stop.is_set():
             try:
                 crawler.run_cycle(force=force)
             except Exception:  # e.g. database briefly unavailable: log and try next interval
                 logger.exception(kv("crawl.cycle.error"))
-            # Sleeps in short slices; queued admin `crawl` jobs run between slices (same loop: never overlaps the schedule).
-            jobs.wait_and_run(stop, settings.rss_crawl_interval_seconds, crawler._sessions, "crawl",
-                              lambda params: _crawl_job(crawler, params))
+            _enrich(content)
+            # Sleeps in short slices; queued admin `crawl` / `content_fetch` jobs run between slices (same loop:
+            # never overlaps the schedule).
+            jobs.wait_and_run(stop, settings.rss_crawl_interval_seconds, crawler._sessions,
+                              {"crawl": lambda params: _crawl_job(crawler, params),
+                               "content_fetch": lambda params: _content_job(content, params)})
         return 0
     finally:
         if crawler is not None:

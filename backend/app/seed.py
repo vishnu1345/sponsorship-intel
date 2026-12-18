@@ -90,7 +90,7 @@ def _seed_brand(db: Session, data: SeedBrand) -> str:
 
 def _source_snapshot(s: Source) -> tuple:
     return (s.name, s.homepage_url, s.source_url, s.language, s.country_code, s.description, s.priority,
-            sorted(t.key for t in s.industries))
+            sorted(t.key for t in s.industries), dict(s.crawl_config or {}))
 
 
 def _seed_source(db: Session, data: SeedSource) -> str:
@@ -108,6 +108,8 @@ def _seed_source(db: Session, data: SeedSource) -> str:
     source.description = data["description"]
     source.priority = data["priority"]
     source.industries = load_terms(db, "industry", data["industries"], "industries")
+    if "crawl_config" in data:
+        source.crawl_config = dict(data["crawl_config"])
     if existing is None:
         db.add(source)
         db.flush()

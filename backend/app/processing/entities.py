@@ -128,7 +128,7 @@ class ExtractedEntity:
     normalized_name: str
     entity_type: str  # organization | product | brand
     spacy_label: str | None
-    source_field: str  # title | summary
+    source_field: str  # title | summary | content
     start_offset: int
     end_offset: int
     extraction_method: str  # spacy_ner | known_brand_matcher
@@ -157,9 +157,14 @@ class EntityExtractor:
 
     def extract(self, title: str, summary: str | None, lexicon: BrandLexicon,
                 matcher: PhraseMatcher | None = None) -> list[ExtractedEntity]:
+        return self.extract_fields((("title", title), ("summary", summary)), lexicon, matcher)
+
+    def extract_fields(self, fields, lexicon: BrandLexicon,
+                       matcher: PhraseMatcher | None = None) -> list[ExtractedEntity]:
+        """Mentions in (source_field, text) pairs; Phase 15C adds the 'content' field (extracted article text)."""
         matcher = matcher if matcher is not None else lexicon.phrase_matcher(self.nlp)
         found: list[ExtractedEntity] = []
-        for source_field, text in (("title", title), ("summary", summary)):
+        for source_field, text in fields:
             if not text or not text.strip():
                 continue
             doc = self.nlp(text)

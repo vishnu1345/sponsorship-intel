@@ -10,8 +10,15 @@ Per source (each step its own short transaction; no transaction is held open dur
   5. on any failure - separate transaction: run -> 'failed' with a sanitized message,
                consecutive_failures + 1 (sources are never auto-disabled).
 A failure in one source is contained; the cycle continues with the next source.
+
+Phase 15C: besides RSS/Atom, `sitemap` sources (Google News / plain <urlset>) and listing pages
+(`news_website`, `press_release`, `brand_website`) are crawled. Items without a usable title and listing
+links are completed by fetching the article page itself (robots.txt checked, per-host delay, bounded by
+`crawl_config.max_items`); only URLs not yet stored are fetched. Text extracted from those pages is kept
+in `article_contents` (no second request later). HTTP 429 Retry-After pauses the source.
 """
 
+import dataclasses
 import logging
 import re
 import threading
@@ -29,10 +36,16 @@ from app.crawler.config import CrawlerSettings
 from app.crawler.fetch import FeedFetcher, FetchError, FetchResult
 from app.crawler.logfmt import kv, safe_url
 from app.crawler.normalize import ArticleCandidate, InvalidEntry, normalize_entry
+from app.crawler.pages import PageParseError
 from app.crawler.parse import FeedParseError, parse_feed
 from app.crawler.robots import RobotsPolicy
 from app.crawler.store import insert_articles
 from app.models import CrawlRun, Source, SourceCrawlState
+
+CRAWLED_TYPES = ("rss", "sitemap", "news_website", "press_release", "brand_website")
+LISTING_TYPES = ("news_website", "press_release", "brand_website")  # need crawl_config.crawl_listing = true
+DEFAULT_MAX_ITEMS = 30          # per crawl for sitemaps/listings (RSS keeps rss_max_entries_per_feed)
+MAX_PAGE_FETCHES = 15           # article pages fetched per source per crawl (titles / listings)
 
 logger = logging.getLogger("app.crawler")
 
@@ -60,6 +73,9 @@ class SourceRef:
     last_modified: str | None
     last_attempted_at: datetime | None
     consecutive_failures: int
+    source_type: str = "rss"
+    crawl_config: dict = field(default_factory=dict)
+    rate_limited_until: datetime | None = None
 
 
 @dataclass
@@ -205,7 +221,7 @@ class RssCrawler:
             rows = s.execute(
                 select(Source, SourceCrawlState)
                 .outerjoin(SourceCrawlState, SourceCrawlState.source_id == Source.id)
-                .where(Source.source_type == "rss", Source.is_active.is_(True))
+                .where(Source.source_type.in_(CRAWLED_TYPES), Source.is_active.is_(True))
                 .order_by(Source.priority.desc(), Source.name, Source.id)
             ).all()
             return [
@@ -214,14 +230,22 @@ class RssCrawler:
                     etag=state.etag if state else None, last_modified=state.last_modified if state else None,
                     last_attempted_at=state.last_attempted_at if state else None,
                     consecutive_failures=state.consecutive_failures if state else 0,
+                    source_type=src.source_type, crawl_config=dict(src.crawl_config or {}),
+                    rate_limited_until=state.rate_limited_until if state else None,
                 )
                 for src, state in rows
+                # listing pages (news / press-release / brand sites) are crawled only when opted in per source
+                if src.source_type not in LISTING_TYPES or (src.crawl_config or {}).get("crawl_listing") is True
             ]
 
     def _is_due(self, src: SourceRef) -> bool:
+        if src.rate_limited_until is not None and self._now() < src.rate_limited_until:
+            return False
         if src.last_attempted_at is None:
             return True
-        base = timedelta(seconds=self.settings.rss_min_source_interval_seconds)
+        configured = src.crawl_config.get("min_interval_seconds")
+        base = timedelta(seconds=max(self.settings.rss_min_source_interval_seconds,
+                                     int(configured) if isinstance(configured, int) else 0))
         wait = min(base * (2 ** min(src.consecutive_failures, 10)), max(base, MAX_FAILURE_BACKOFF))
         return self._now() - src.last_attempted_at >= wait
 
@@ -244,37 +268,128 @@ class RssCrawler:
 
         if robots is not None and not robots.allowed(src.source_url):
             return finish(self._fail(run_id, result, "fetch disallowed by robots.txt for this User-Agent"))
+        accept = None if src.source_type == "rss" else (
+            "application/xml, text/xml;q=0.9" if src.source_type == "sitemap" else "text/html,application/xhtml+xml")
         try:
-            fetched = self._fetcher.fetch(src.source_url, etag=src.etag, last_modified=src.last_modified)
+            fetched = self._fetcher.fetch(src.source_url, etag=src.etag, last_modified=src.last_modified,
+                                          **({"accept": accept} if accept else {}))
         except FetchError as err:
             result.http_status = err.http_status
-            return finish(self._fail(run_id, result, err.message))
+            return finish(self._fail(run_id, result, err.message, retry_after=err.retry_after))
         result.http_status = fetched.http_status
         if fetched.not_modified:
             return finish(self._finish_not_modified(run_id, src, result, fetched))
-        try:
-            parsed = parse_feed(fetched.content or b"", fetched.final_url, self.settings.rss_max_entries_per_feed,
-                                fetched.content_type)
-        except FeedParseError as err:
-            return finish(self._fail(run_id, result, f"malformed feed: {err}"))
+        pages: dict[str, object] = {}
+        if src.source_type == "rss":
+            try:
+                parsed = parse_feed(fetched.content or b"", fetched.final_url, self.settings.rss_max_entries_per_feed,
+                                    fetched.content_type)
+            except FeedParseError as err:
+                return finish(self._fail(run_id, result, f"malformed feed: {err}"))
+            raw_entries, total = parsed.entries, parsed.total_entries
+            fmt, bozo = parsed.feed_format, parsed.bozo
+        else:
+            try:
+                raw_entries, total = self._page_entries(src, fetched, robots, pages)
+            except PageParseError as err:
+                return finish(self._fail(run_id, result, f"unusable {src.source_type}: {err}"))
+            fmt, bozo = src.source_type, False
 
         fetched_at = self._now()
         candidates: list[ArticleCandidate] = []
-        invalid = parsed.total_entries - len(parsed.entries)  # beyond the per-feed entry limit
-        for entry in parsed.entries:
+        invalid = total - len(raw_entries) if src.source_type == "rss" else 0  # beyond the per-feed entry limit
+        for entry in raw_entries:
             normalized = normalize_entry(entry, fetched.final_url, fetched_at)
             if isinstance(normalized, InvalidEntry):
                 invalid += 1
                 logger.debug(kv("crawl.entry.invalid", source_id=src.id, reason=normalized.reason))
             else:
                 candidates.append(normalized)
-        result.entries_found = parsed.total_entries
+        result.entries_found = total
         result.invalid_entries = invalid
-        logger.info(kv("crawl.source.entries", source_id=src.id, format=parsed.feed_format, found=parsed.total_entries,
-                       valid=len(candidates), invalid=invalid, bozo=parsed.bozo))
-        if parsed.total_entries > 0 and not candidates:
+        logger.info(kv("crawl.source.entries", source_id=src.id, format=fmt, found=total,
+                       valid=len(candidates), invalid=invalid, bozo=bozo, pages_fetched=len(pages)))
+        if total > 0 and not candidates and src.source_type == "rss":
             return finish(self._fail(run_id, result, "feed contained no usable entries"))
-        return finish(self._persist(run_id, src, result, fetched, candidates, fetched_at))
+        return finish(self._persist(run_id, src, result, fetched, candidates, fetched_at, pages))
+
+    # --- sitemaps and listing pages (Phase 15C) ---------------------------------------------
+
+    def _max_items(self, src: SourceRef) -> int:
+        value = src.crawl_config.get("max_items")
+        return max(1, min(int(value), 200)) if isinstance(value, int) else DEFAULT_MAX_ITEMS
+
+    def _known_urls(self, urls: list[str]) -> set[str]:
+        from app.crawler.normalize import normalize_article_url
+
+        normalized = {}
+        for u in urls:
+            try:
+                normalized[u] = normalize_article_url(u, u)[1]
+            except ValueError:
+                continue
+        if not normalized:
+            return set()
+        with self._sessions() as s:
+            known = set(s.execute(text("SELECT normalized_url FROM articles WHERE normalized_url = ANY(:n)"),
+                                  {"n": list(normalized.values())}).scalars())
+        return {u for u, n in normalized.items() if n in known}
+
+    def _fetch_page(self, url: str, robots: RobotsPolicy | None):
+        from app.crawler.pages import extract_article
+
+        if robots is not None and not robots.allowed(url):
+            return None
+        try:
+            got = self._fetcher.fetch(url, max_retries=1, accept="text/html,application/xhtml+xml",
+                                      max_bytes=min(self.settings.rss_max_response_bytes, 3_000_000))
+        except FetchError:
+            return None
+        if "html" not in (got.content_type or "").lower():
+            return None
+        return extract_article(got.content or b"", got.content_type, self._now())
+
+    def _page_entries(self, src: SourceRef, fetched: FetchResult, robots: RobotsPolicy | None,
+                      pages: dict) -> tuple[list, int]:
+        from app.crawler.pages import (
+            compile_link_pattern, listing_links, page_entry, parse_sitemap, sitemap_entries,
+        )
+
+        limit = self._max_items(src)
+        fetch_budget = min(MAX_PAGE_FETCHES, limit)
+        if src.source_type == "sitemap":
+            items, total = parse_sitemap(fetched.content or b"", self._now(), limit)
+            known = self._known_urls([i.url for i in items])
+            fresh = [i for i in items if i.url not in known]
+            entries = []
+            for item, entry in zip(fresh, sitemap_entries(fresh), strict=True):
+                if not item.title or src.crawl_config.get("fetch_full_text"):
+                    if fetch_budget <= 0 or self._stop.is_set():
+                        if item.title:
+                            entries.append(entry)
+                        continue
+                    fetch_budget -= 1
+                    page = self._fetch_page(item.url, robots)
+                    if page is not None:
+                        pages[item.url] = page
+                        if not item.title:
+                            entry = page_entry(item.url, page)
+                        elif page.description:
+                            entry = dataclasses.replace(entry, summary=page.description)
+                entries.append(entry)
+            return entries, total
+        pattern = compile_link_pattern(src.crawl_config.get("link_pattern"))
+        links = listing_links(fetched.content or b"", fetched.content_type, fetched.final_url, pattern, limit)
+        known = self._known_urls(links)
+        entries = []
+        for url in [u for u in links if u not in known][:fetch_budget]:
+            if self._stop.is_set():
+                break
+            page = self._fetch_page(url, robots)
+            if page is not None and page.title:
+                pages[url] = page
+                entries.append(page_entry(url, page))
+        return entries, len(links)
 
     def _begin(self, src: SourceRef) -> uuid.UUID:
         now = self._now()
@@ -290,7 +405,7 @@ class RssCrawler:
             return run.id
 
     def _persist(self, run_id: uuid.UUID, src: SourceRef, result: SourceResult, fetched: FetchResult,
-                 candidates: list[ArticleCandidate], fetched_at: datetime) -> SourceResult:
+                 candidates: list[ArticleCandidate], fetched_at: datetime, pages: dict | None = None) -> SourceResult:
         try:
             with self._sessions() as s:
                 counts = insert_articles(s, src.id, candidates, fetched_at)
@@ -310,6 +425,14 @@ class RssCrawler:
                 state.last_modified = fetched.last_modified
                 state.last_successful_at = now
                 state.consecutive_failures = 0
+                state.last_error = None
+                state.last_http_status = result.http_status
+                state.rate_limited_until = None
+                if pages:
+                    from app.crawler.content import store_page_contents
+
+                    store_page_contents(s, {c.normalized_url: pages.get(c.url) for c in candidates
+                                            if pages.get(c.url) is not None}, now)
                 s.commit()
                 return result
         except SQLAlchemyError as exc:
@@ -333,7 +456,8 @@ class RssCrawler:
             s.commit()
         return result
 
-    def _fail(self, run_id: uuid.UUID, result: SourceResult, message: str) -> SourceResult:
+    def _fail(self, run_id: uuid.UUID, result: SourceResult, message: str,
+              retry_after: float | None = None) -> SourceResult:
         result.status = "failed"
         result.error = sanitize_error(message)
         try:
@@ -344,6 +468,12 @@ class RssCrawler:
                 state = s.get(SourceCrawlState, result.source_id)
                 if state is not None:
                     state.consecutive_failures += 1
+                    state.last_error = result.error
+                    state.last_http_status = result.http_status
+                    if result.http_status == 429 or retry_after:
+                        wait = min(float(retry_after or self.settings.rss_min_source_interval_seconds),
+                                   float(self.settings.rss_max_retry_after_seconds) * 12)
+                        state.rate_limited_until = self._now() + timedelta(seconds=wait)
                 s.commit()
         except SQLAlchemyError as exc:  # recorded as 'interrupted' by the next cycle's recovery
             logger.error(kv("crawl.run.record_failed", source_id=result.source_id, error=type(exc).__name__))

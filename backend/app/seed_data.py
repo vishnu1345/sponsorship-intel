@@ -24,7 +24,7 @@ class SeedBrand(TypedDict):
     aliases: list[str]
 
 
-class SeedSource(TypedDict):
+class SeedSource(TypedDict, total=False):
     name: str
     homepage_url: str
     source_type: str
@@ -34,6 +34,7 @@ class SeedSource(TypedDict):
     description: str
     priority: int
     industries: list[str]
+    crawl_config: dict  # Phase 15C: optional per-source crawl options
 
 
 SEED_BRANDS: Final[list[SeedBrand]] = [
@@ -68,6 +69,8 @@ SEED_BRANDS: Final[list[SeedBrand]] = [
     },
 ]
 
+# Phase 15C sources: each was fetched once through the SSRF-safe crawler with its robots.txt checked (2026-12-18).
+# Operators should still review each publisher's terms before enabling large crawls.
 SEED_SOURCES: Final[list[SeedSource]] = [
     {
         "name": "The Hindu: Business",
@@ -83,14 +86,15 @@ SEED_SOURCES: Final[list[SeedSource]] = [
     {
         "name": "Financial Express",
         "homepage_url": "https://www.financialexpress.com/",
-        "source_type": "news_website",
-        "source_url": "https://www.financialexpress.com/",
+        "source_type": "sitemap",
+        "source_url": "https://www.financialexpress.com/news-sitemap.xml",
         "language": "en",
         "country_code": "IN",
-        "description": "Business news website. Registered by homepage because no RSS feed could be "
-        "verified (feed URLs returned 410 Gone on 2026-12-17).",
+        "description": "Google News sitemap of Financial Express (listed in robots.txt; RSS feeds return 410 Gone, "
+        "verified 2026-12-18).",
         "priority": 50,
         "industries": [],
+        "crawl_config": {"max_items": 40, "fetch_full_text": True},
     },
     {
         "name": "Social Samosa",
@@ -103,6 +107,85 @@ SEED_SOURCES: Final[list[SeedSource]] = [
         "(RSS 2.0) on 2026-12-17. Frequently covers brand campaigns.",
         "priority": 70,
         "industries": ["entertainment"],
+    },
+    {
+        "name": "afaqs!",
+        "homepage_url": "https://www.afaqs.com/",
+        "source_type": "sitemap",
+        "source_url": "https://www.afaqs.com/news-sitemap.xml",
+        "language": "en",
+        "country_code": "IN",
+        "description": "Indian marketing and advertising news; Google News sitemap listed in robots.txt (no RSS feed).",
+        "priority": 70,
+        "industries": [],
+        "crawl_config": {"max_items": 30, "fetch_full_text": True},
+    },
+    {
+        "name": "exchange4media",
+        "homepage_url": "https://www.exchange4media.com/",
+        "source_type": "sitemap",
+        "source_url": "https://www.exchange4media.com/news-photo/rss/google-news-sitemap.xml",
+        "language": "en",
+        "country_code": "IN",
+        "description": "Indian media, marketing and advertising news; Google News sitemap listed in robots.txt.",
+        "priority": 70,
+        "industries": [],
+        "crawl_config": {"max_items": 30, "fetch_full_text": True},
+    },
+    {
+        "name": "ET BrandEquity",
+        "homepage_url": "https://brandequity.economictimes.indiatimes.com/",
+        "source_type": "rss",
+        "source_url": "https://brandequity.economictimes.indiatimes.com/rss/topstories",
+        "language": "en",
+        "country_code": "IN",
+        "description": "Economic Times marketing and brand news, top stories RSS 2.0.",
+        "priority": 70,
+        "industries": [],
+    },
+    {
+        "name": "Inc42",
+        "homepage_url": "https://inc42.com/",
+        "source_type": "rss",
+        "source_url": "https://inc42.com/feed/",
+        "language": "en",
+        "country_code": "IN",
+        "description": "Indian startup and D2C business news, RSS 2.0.",
+        "priority": 55,
+        "industries": [],
+    },
+    {
+        "name": "YourStory",
+        "homepage_url": "https://yourstory.com/",
+        "source_type": "rss",
+        "source_url": "https://yourstory.com/feed",
+        "language": "en",
+        "country_code": "IN",
+        "description": "Indian startup and brand news, RSS 2.0.",
+        "priority": 55,
+        "industries": [],
+    },
+    {
+        "name": "Mint: Companies",
+        "homepage_url": "https://www.livemint.com/",
+        "source_type": "rss",
+        "source_url": "https://www.livemint.com/rss/companies",
+        "language": "en",
+        "country_code": "IN",
+        "description": "Mint companies section RSS 2.0.",
+        "priority": 50,
+        "industries": [],
+    },
+    {
+        "name": "MediaNama",
+        "homepage_url": "https://www.medianama.com/",
+        "source_type": "rss",
+        "source_url": "https://www.medianama.com/feed/",
+        "language": "en",
+        "country_code": "IN",
+        "description": "Indian digital media and technology policy news, RSS 2.0.",
+        "priority": 40,
+        "industries": [],
     },
 ]
 

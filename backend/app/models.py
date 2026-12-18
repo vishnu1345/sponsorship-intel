@@ -143,7 +143,7 @@ BRAND_DISCOVERY_METHODS = ("manual", "seed", "auto")
 # Phase 15A: curated = manual/seed entry; provisional = auto-registered from article evidence only;
 # website_verified = auto-registered and its official website was verified.
 BRAND_VERIFICATION_STATES = ("curated", "provisional", "website_verified")
-SOURCE_ORIGINS = ("manual", "seed")
+SOURCE_ORIGINS = ("manual", "seed", "research")  # research: proposed by source discovery (inactive until enabled)
 SOURCE_TYPES = ("rss", "news_website", "brand_website", "sitemap", "press_release", "public_api")
 LANGUAGE_CODE_PATTERN = r"^[a-z]{2}(-[A-Z]{2})?$"
 
@@ -246,6 +246,9 @@ class Brand(TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     discovery_method: Mapped[str] = mapped_column(Text, nullable=False, server_default="manual")
     verification_state: Mapped[str] = mapped_column(Text, nullable=False, server_default="curated")
+    # Phase 15C: set when this identity was consolidated into another brand (see brand_merges); the row stays.
+    merged_into_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("brands.id", ondelete="SET NULL", name="fk_brands_merged_into"))
 
     aliases: Mapped[list["BrandAlias"]] = relationship(
         back_populates="brand", cascade="all, delete-orphan", passive_deletes=True,
@@ -307,6 +310,9 @@ class Source(TimestampMixin, Base):
     priority: Mapped[int] = mapped_column(Integer, nullable=False, server_default="50")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     origin: Mapped[str] = mapped_column(Text, nullable=False, server_default="manual")
+    # Phase 15C: per-source crawl options (operator configuration, validated in app.crawler.pages):
+    # {"max_items": int, "fetch_full_text": bool, "link_pattern": str, "min_interval_seconds": int}
+    crawl_config: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
 
     industries: Mapped[list[BrandTaxonomyTerm]] = relationship(
         secondary=source_industries, lazy="selectin", order_by=BrandTaxonomyTerm.sort_order,
@@ -392,6 +398,10 @@ class SourceCrawlState(Base):
     last_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_successful_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    # Phase 15C health detail (last attempt): sanitized error and HTTP status; Retry-After honoured until
+    last_error: Mapped[str | None] = mapped_column(Text)
+    last_http_status: Mapped[int | None] = mapped_column(Integer)
+    rate_limited_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
@@ -442,7 +452,7 @@ HNSW_VERSION_ID = 2
 HNSW_PARAMS = {"m": 16, "ef_construction": 64}
 DUPLICATE_MATCH_TYPES = ("exact_content", "exact_title", "semantic_candidate")
 ENTITY_TYPES = ("organization", "product", "brand")
-ENTITY_SOURCE_FIELDS = ("title", "summary")
+ENTITY_SOURCE_FIELDS = ("title", "summary", "content")  # content: extracted full text (Phase 15C)
 EXTRACTION_METHODS = ("spacy_ner", "known_brand_matcher")
 ENTITY_RESOLUTIONS = ("linked", "ambiguous", "unresolved")
 BRAND_LINK_METHODS = ("exact_name", "alias")
@@ -632,6 +642,10 @@ class Event(TimestampMixin, Base):
         UniqueConstraint("id", "brand_id", name="uq_events_id_brand"),  # composite FK target
         Index("ix_events_brand_first_seen", "brand_id", "first_seen_at"),
         Index("ix_events_status", "status"),
+        CheckConstraint("audience IS NULL OR audience IN ('consumer', 'business', 'mixed', 'unknown')",
+                        name="ck_events_audience"),
+        CheckConstraint("marketing_relevance IS NULL OR marketing_relevance IN ('direct', 'plausible', 'unlikely')",
+                        name="ck_events_marketing_relevance"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -673,6 +687,11 @@ class Event(TimestampMixin, Base):
     explicit_open_call: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     needs_evaluation: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
     evaluated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Phase 15C: who the activity is for (consumer | business | mixed | unknown) and whether it is plausible creator
+    # marketing activity (direct | plausible | unlikely), derived from the evidence text with versioned rules.
+    audience: Mapped[str | None] = mapped_column(Text)
+    marketing_relevance: Mapped[str | None] = mapped_column(Text)
+    relevance_reasons: Mapped[list | None] = mapped_column(JSONB)
 
 
 class EventArticle(Base):
@@ -705,7 +724,7 @@ class EventArticle(Base):
 # Shared platform data: no user_id. Agent output is never a verified brand, event or sponsorship.
 # =============================================================================================
 
-AGENT_TYPES = ("outbound_discovery",)
+AGENT_TYPES = ("outbound_discovery", "research_task")
 AGENT_RUN_STATUSES = ("pending", "running", "completed", "no_finding", "budget_exhausted", "failed")
 AGENT_STEP_TYPES = ("tool_call", "invalid_output", "finish")
 AGENT_STEP_STATUSES = ("ok", "error", "rejected", "budget_exceeded", "duplicate_call")
@@ -1625,7 +1644,7 @@ class Pitch(TimestampMixin, Base):
 # =============================================================================================
 # Phase 14: administrator audit log and PostgreSQL-backed admin jobs (shared platform data; no tenant ownership).
 # =============================================================================================
-ADMIN_JOB_KINDS = ("crawl", "rescore", "brand_discovery", "event_signals")
+ADMIN_JOB_KINDS = ("crawl", "rescore", "brand_discovery", "event_signals", "content_fetch", "research_plan")
 ADMIN_JOB_STATUSES = ("queued", "running", "succeeded", "failed")
 
 
@@ -1849,7 +1868,8 @@ class ArticleSignal(Base):
                         name="ck_article_signals_signal_format"),
         CheckConstraint("signal_type IS NULL OR (quote IS NOT NULL AND quote_field IS NOT NULL)",
                         name="ck_article_signals_quote_required"),
-        CheckConstraint("quote_field IS NULL OR quote_field IN ('title', 'summary')", name="ck_article_signals_field"),
+        CheckConstraint("quote_field IS NULL OR quote_field IN ('title', 'summary', 'content')",
+                        name="ck_article_signals_field"),
         Index("ix_article_signals_brand", "brand_id"),
         Index("ix_article_signals_needs", "id", postgresql_where=text("needs_classification")),
     )
@@ -1901,4 +1921,117 @@ class EventDecision(Base):
     reasons: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
     policy_version: Mapped[str | None] = mapped_column(Text)
     actor: Mapped[str] = mapped_column(Text, nullable=False, server_default="pipeline")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+
+# =============================================================================================
+# Phase 15C: article content, research tasks, identity consolidation. Shared platform data.
+# =============================================================================================
+
+ARTICLE_CONTENT_STATUSES = ("pending", "fetched", "unavailable", "blocked", "failed", "skipped")
+CONTENT_EXTRACTORS = ("jsonld", "paragraphs", "meta")
+
+
+class ArticleContent(Base):
+    """Full text extracted from the article's public page (bounded). The original title, summary, URL and
+    publication date stay on `articles`; this is supplementary evidence. Never shown to creators in full."""
+
+    __tablename__ = "article_contents"
+    __table_args__ = (
+        CheckConstraint(_in_list("status", ARTICLE_CONTENT_STATUSES), name="ck_article_contents_status"),
+        CheckConstraint(f"extractor IS NULL OR {_in_list('extractor', CONTENT_EXTRACTORS)}",
+                        name="ck_article_contents_extractor"),
+        CheckConstraint("(status = 'fetched') = (text IS NOT NULL)", name="ck_article_contents_text_when_fetched"),
+        CheckConstraint("attempts >= 0", name="ck_article_contents_attempts"),
+        Index("ix_article_contents_due", "next_attempt_at", postgresql_where=text("status IN ('pending', 'failed')")),
+        Index("ix_article_contents_unprocessed", "article_id",
+              postgresql_where=text("status = 'fetched' AND processed_at IS NULL")),
+    )
+
+    article_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("articles.id", ondelete="CASCADE", name="fk_article_contents_article"),
+        primary_key=True)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    extractor: Mapped[str | None] = mapped_column(Text)
+    text: Mapped[str | None] = mapped_column(Text)
+    text_chars: Mapped[int | None] = mapped_column(Integer)
+    content_hash: Mapped[str | None] = mapped_column(Text)
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)
+    meta: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # content entities extracted
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+RESEARCH_TASK_KINDS = ("brand_discovery", "identity_resolution", "brand_enrichment", "event_investigation",
+                       "opportunity_validation", "niche_discovery", "source_discovery")
+RESEARCH_TASK_STATUSES = ("queued", "running", "succeeded", "no_finding", "failed", "cancelled", "skipped")
+RESEARCH_TASK_ORIGINS = ("planner", "admin", "demand")
+
+
+class ResearchTask(Base):
+    """One bounded research workflow. Created by the planner (pipeline gaps, aggregated creator demand) or an
+    admin; claimed with a lease by the research worker; ends in a terminal status. Subjects are ids of rows that
+    exist (FKs) or a niche/category key; never creator identities."""
+
+    __tablename__ = "research_tasks"
+    __table_args__ = (
+        CheckConstraint(_in_list("kind", RESEARCH_TASK_KINDS), name="ck_research_tasks_kind"),
+        CheckConstraint(_in_list("status", RESEARCH_TASK_STATUSES), name="ck_research_tasks_status"),
+        CheckConstraint(_in_list("origin", RESEARCH_TASK_ORIGINS), name="ck_research_tasks_origin"),
+        CheckConstraint("priority BETWEEN 0 AND 100", name="ck_research_tasks_priority"),
+        CheckConstraint("attempts >= 0", name="ck_research_tasks_attempts"),
+        CheckConstraint("(status IN ('queued', 'running')) = (finished_at IS NULL)", name="ck_research_tasks_finished"),
+        Index("uq_research_tasks_active_key", "dedup_key", unique=True,
+              postgresql_where=text("status IN ('queued', 'running')")),
+        Index("ix_research_tasks_claim", "priority", "next_attempt_at", postgresql_where=text("status = 'queued'")),
+        Index("ix_research_tasks_key_finished", "dedup_key", "finished_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="queued")
+    origin: Mapped[str] = mapped_column(Text, nullable=False, server_default="planner")
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, server_default="50")
+    dedup_key: Mapped[str] = mapped_column(Text, nullable=False)
+    brand_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("brands.id", ondelete="CASCADE", name="fk_research_tasks_brand"))
+    event_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("events.id", ondelete="CASCADE", name="fk_research_tasks_event"))
+    params: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    agent_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("agent_runs.id", ondelete="SET NULL", name="fk_research_tasks_agent_run"))
+    result: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    error: Mapped[str | None] = mapped_column(Text)
+    requested_by: Mapped[str | None] = mapped_column(Text)  # 'pipeline' or 'admin:<uuid>' (no names/emails)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BrandMerge(Base):
+    """Audit record of an identity consolidation: the merged brand stays (inactive, `merged_into_id` set), its
+    names become aliases of the target, and every reference (articles, events, leads, CRM) is preserved."""
+
+    __tablename__ = "brand_merges"
+    __table_args__ = (
+        CheckConstraint("source_brand_id <> target_brand_id", name="ck_brand_merges_distinct"),
+        Index("ix_brand_merges_target", "target_brand_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    source_brand_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("brands.id", ondelete="CASCADE", name="fk_brand_merges_source"), nullable=False)
+    target_brand_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("brands.id", ondelete="CASCADE", name="fk_brand_merges_target"), nullable=False)
+    method: Mapped[str] = mapped_column(Text, nullable=False)  # auto_domain | manual
+    evidence: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    actor: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

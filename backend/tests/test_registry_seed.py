@@ -23,7 +23,7 @@ def test_seed_is_idempotent():
     assert first.brands["created"] == len(SEED_BRANDS) and first.sources["created"] == len(SEED_SOURCES)
     assert second.brands["unchanged"] == len(SEED_BRANDS) and second.sources["unchanged"] == len(SEED_SOURCES)
     assert second.brands["created"] == second.sources["created"] == 0
-    assert after_first == after_second == (3, 3, 2)
+    assert after_first == after_second == (3, len(SEED_SOURCES), 2)
 
 
 def test_seed_records_are_marked_and_classified(client):
@@ -36,9 +36,11 @@ def test_seed_records_are_marked_and_classified(client):
         assert all(s.origin == "seed" for s in sources.values())
         assert brands["boAt"].canonical_domain == "boat-lifestyle.com"
         assert {t.key for t in brands["Mamaearth"].terms} == {"beauty_personal_care", "d2c", "b2c"}
-        assert {s.source_type for s in sources.values()} == {"rss", "news_website"}
-        assert sources["Financial Express"].source_type == "news_website"
-        assert sources["Financial Express"].source_url == "https://www.financialexpress.com/"
+        assert {s.source_type for s in sources.values()} == {"rss", "sitemap"}
+        # Phase 15C: the retired RSS / homepage entry became the publisher's robots.txt-declared news sitemap
+        assert sources["Financial Express"].source_type == "sitemap"
+        assert sources["Financial Express"].source_url == "https://www.financialexpress.com/news-sitemap.xml"
+        assert sources["Financial Express"].crawl_config["fetch_full_text"] is True
     listing = client.get("/brands", params={"q": "boat"}, headers=admin_headers()).json()
     assert [b["name"] for b in listing["items"]] == ["boAt"]
 
@@ -66,4 +68,4 @@ def test_seed_never_modifies_manual_records(client):
         report = run_seed(db)
         manual = db.get(Source, resp.json()["id"])
         assert manual.origin == "manual" and manual.priority == 5 and manual.name == "My manual Social Samosa"
-    assert report.sources["skipped_manual"] == 1 and report.sources["created"] == 2
+    assert report.sources["skipped_manual"] == 1 and report.sources["created"] == len(SEED_SOURCES) - 1

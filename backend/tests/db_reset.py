@@ -14,7 +14,7 @@ def reset_database(engine: Engine) -> None:
             "creator_niches, creator_embeddings, leads, lead_feedback, matching_runs, brand_contacts, "
             "creator_brand_relationships, crm_status_history, creator_brand_notes, notification_preferences, digests, "
             "digest_items, notification_deliveries, notification_outbox, notifications, pitches, admin_audit_log, admin_jobs, "
-            "article_signals, event_decisions, brand_candidates, brand_candidate_mentions, brand_discovery_decisions, brand_enrichments, inference_cache, "
+            "article_signals, event_decisions, article_contents, research_tasks, brand_merges, brand_candidates, brand_candidate_mentions, brand_discovery_decisions, brand_enrichments, inference_cache, "
             "pipeline_state "
             "RESTART IDENTITY CASCADE"
         ))

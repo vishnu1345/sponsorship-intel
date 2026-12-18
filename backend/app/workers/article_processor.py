@@ -96,7 +96,8 @@ def run(settings: ProcessingSettings, *, once: bool, stop: threading.Event, max_
                                 detail=str(exc)[:300]))
                 return None
             holder.provider = embedder
-            processor.after_batches = _after_batches(discovery, signals)
+            processor.after_batches = _after_batches(discovery, signals, content=_content_stage(
+                sessions, extractor, settings, stop))
             return processor
 
         processor = build(_active_version(sessions))
@@ -149,14 +150,32 @@ def run(settings: ProcessingSettings, *, once: bool, stop: threading.Event, max_
         logger.info(kv("worker.stopped"))
 
 
-def _after_batches(discovery, signals):
-    """Discovery first (it registers brands and relinks mentions), then signals (they read the links)."""
-    if discovery is None and signals is None:
+class _ContentStage:
+    """Phase 15C: full-text mentions (article_contents) -> entities + relinking, before discovery/signals."""
+
+    def __init__(self, sessions, extractor, settings, stop) -> None:
+        self.sessions, self.extractor, self.settings, self.stop = sessions, extractor, settings, stop
+
+    def run_cycle(self):
+        from app.processing.content_stage import process_contents
+
+        return process_contents(self.sessions, self.extractor, limit=25,
+                                event_window_hours=self.settings.event_window_hours, stop=self.stop)
+
+
+def _content_stage(sessions, extractor, settings, stop):
+    return _ContentStage(sessions, extractor, settings, stop)
+
+
+def _after_batches(discovery, signals, content=None):
+    """Content mentions first, then discovery (it registers brands and relinks mentions), then signals (they read
+    the links)."""
+    if discovery is None and signals is None and content is None:
         return None
 
     def run_stages() -> dict:
         reports = {}
-        for name, stage in (("brand_discovery", discovery), ("signals", signals)):
+        for name, stage in (("content", content), ("brand_discovery", discovery), ("signals", signals)):
             if stage is None:
                 continue
             try:

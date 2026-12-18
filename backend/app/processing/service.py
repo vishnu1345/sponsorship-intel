@@ -444,9 +444,13 @@ class ArticleProcessor:
                     logger.debug(kv("processing.entity.unresolved", article_id=article.id, mention=entity.name[:80],
                                     entity_type=entity.entity_type))
             session.execute(
-                text("DELETE FROM article_entities WHERE article_id = :a AND NOT (id = ANY(CAST(:keep AS uuid[])))"),
+                text("DELETE FROM article_entities WHERE article_id = :a AND source_field <> 'content' "
+                     "AND NOT (id = ANY(CAST(:keep AS uuid[])))"),
                 {"a": article.id, "keep": [str(i) for i in entity_ids.values()]},
             )
+            # Phase 15C: full-text mentions are re-applied by the content stage after any (re)processing
+            session.execute(text("UPDATE article_contents SET processed_at = NULL WHERE article_id = :a"),
+                            {"a": article.id})
             result.entities += len(entities)
 
             # 4. brand links: first linked mention (title before summary, by offset) is the evidence
