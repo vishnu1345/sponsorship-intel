@@ -111,6 +111,7 @@ class CycleResult:
     recovered: int = 0
     batches: list[BatchResult] = field(default_factory=list)
     entity_embeddings: int = 0
+    after_batches: object = None  # result of the post-processing hook (Phase 15A brand discovery), if any
 
     @property
     def version_changed(self) -> bool:
@@ -148,6 +149,9 @@ class ArticleProcessor:
         self.extractor = extractor
         self.stop = stop_event or threading.Event()
         self.monotonic = monotonic
+        # Phase 15A: called once per cycle after the batches and BEFORE entity embeddings are refreshed (so brands it
+        # registers are embedded in the same cycle). Failures are logged and never block article processing.
+        self.after_batches: Callable[[], object] | None = None
         self.version = (f"{PIPELINE_VERSION};emb={embedder.model_name}@{embedder.model_revision[:12]};"
                         f"ner={extractor.model_id}")
 
@@ -275,6 +279,11 @@ class ArticleProcessor:
             result.batches.append(batch)
             if batch.version_changed:
                 break
+        if self.after_batches is not None and not self.stop.is_set():
+            try:
+                result.after_batches = self.after_batches()
+            except Exception as exc:  # e.g. database briefly unavailable; retried next cycle
+                logger.error(kv("processing.after_batches.failed", error=type(exc).__name__))
         if self.settings.refresh_entity_embeddings and not self.stop.is_set():
             result.entity_embeddings = self.refresh_entity_embeddings()
         logger.info(kv("processing.cycle.finish", batches=len(result.batches), recovered=result.recovered,

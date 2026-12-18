@@ -10,6 +10,8 @@ Independent of the RSS worker: the crawler only inserts articles (status 'pendin
 never waits for this worker. Waits for PostgreSQL + the Alembic head, then loads the model of the ACTIVE
 embedding version (table embedding_versions) and spaCy ONCE; both are reloaded only when another embedding
 version is activated (`python -m app.embeddings activate`), detected at the start of every cycle.
+After every cycle it runs the Phase 15A brand discovery lifecycle (app/brand_discovery: candidates, automatic
+registration, enrichment, relinking of stored mentions) and, between cycles, queued `brand_discovery` admin jobs.
 In scheduled mode it also serves query embeddings for search on QUERY_EMBEDDING_PORT (internal network). SIGTERM/SIGINT: the article being persisted finishes, the rest of the claimed
 batch is released to 'pending', sleeps are interrupted.
 Exit codes: 0 ok, 1 startup failure (config, database or model loading).
@@ -24,6 +26,9 @@ import time
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from app import jobs
+from app.brand_discovery.config import BrandDiscoverySettings, get_brand_discovery_settings
+from app.brand_discovery.service import BrandDiscoveryService
 from app.crawler.logfmt import kv
 from app.db import normalize_database_url
 from app.embeddings.server import ProviderHolder, QueryEmbeddingServer
@@ -56,12 +61,17 @@ def _active_version(sessions) -> EmbeddingVersionInfo | None:
 
 def run(settings: ProcessingSettings, *, once: bool, stop: threading.Event, max_batches: int | None = None,
         retry_failed: bool = False, reprocess_stale: bool = False,
-        model_loader=load_models) -> int:
+        model_loader=load_models, discovery_settings: BrandDiscoverySettings | None = None,
+        discovery_factory=BrandDiscoveryService) -> int:
     engine = create_engine(normalize_database_url(settings.database_url), pool_pre_ping=True,
                            hide_parameters=True, pool_size=2, max_overflow=2)
     sessions = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
     holder = ProviderHolder()
     server = None
+    discovery = None
+    if discovery_settings is not None and discovery_settings.brand_discovery_enabled:
+        discovery = discovery_factory(sessions, discovery_settings, event_window_hours=settings.event_window_hours,
+                                      stop=stop)
     try:
         if not wait_until_ready(engine, stop, settings.processing_startup_timeout_seconds):
             return 0 if stop.is_set() else 1
@@ -78,6 +88,8 @@ def run(settings: ProcessingSettings, *, once: bool, stop: threading.Event, max_
                                 detail=str(exc)[:300]))
                 return None
             holder.provider = embedder
+            if discovery is not None:
+                processor.after_batches = discovery.run_cycle
             return processor
 
         processor = build(_active_version(sessions))
@@ -112,7 +124,11 @@ def run(settings: ProcessingSettings, *, once: bool, stop: threading.Event, max_
                 processor = cycle(processor) or processor
             except Exception:  # e.g. database briefly unavailable: log, retry next interval
                 logger.exception(kv("processing.cycle.error"))
-            stop.wait(settings.processing_interval_seconds)
+            if discovery is not None:  # sleeps in slices; queued `brand_discovery` admin jobs run between them
+                jobs.wait_and_run(stop, settings.processing_interval_seconds, sessions, "brand_discovery",
+                                  lambda params: _discovery_job(discovery, params))
+            else:
+                stop.wait(settings.processing_interval_seconds)
         return 0
     finally:
         if server is not None:
@@ -120,6 +136,15 @@ def run(settings: ProcessingSettings, *, once: bool, stop: threading.Event, max_
             server.server_close()
         engine.dispose()
         logger.info(kv("worker.stopped"))
+
+
+def _discovery_job(discovery: BrandDiscoveryService, params: dict):
+    report = discovery.run_cycle(reconsider=bool(params.get("reconsider")))
+    if report.status == "busy":
+        return None, "busy", None
+    out = report.as_dict()
+    out.pop("registered_names", None)
+    return {k: v for k, v in out.items() if isinstance(v, (int, str))} | {"outcomes": report.outcomes}, None, None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -145,8 +170,14 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # pydantic ValidationError: field names only, never values
         logger.error(kv("worker.config_error", error=type(exc).__name__, detail=str(exc).splitlines()[0]))
         return 1
+    try:
+        discovery_settings = get_brand_discovery_settings()
+    except Exception as exc:
+        logger.error(kv("worker.config_error", error=type(exc).__name__, detail=str(exc).splitlines()[0]))
+        return 1
     return run(settings, once=args.once, stop=stop, max_batches=args.max_batches,
-               retry_failed=args.retry_failed, reprocess_stale=args.reprocess_stale)
+               retry_failed=args.retry_failed, reprocess_stale=args.reprocess_stale,
+               discovery_settings=discovery_settings)
 
 
 if __name__ == "__main__":

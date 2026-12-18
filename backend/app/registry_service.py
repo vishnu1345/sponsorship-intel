@@ -150,6 +150,7 @@ def brand_out(brand: Brand) -> BrandOut:
         country_code=brand.country_code,
         is_active=brand.is_active,
         discovery_method=brand.discovery_method,
+        verification_state=brand.verification_state,
         industries=[term_out(t) for t in brand.terms if t.classification_type == "industry"],
         business_models=[term_out(t) for t in brand.terms if t.classification_type == "business_model"],
         aliases=[a.alias for a in brand.aliases],

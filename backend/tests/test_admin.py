@@ -38,7 +38,10 @@ def user_client(make_client, email="plain@example.com"):
 ADMIN_ROUTES = [("GET", "/admin/overview"), ("GET", "/admin/brands"), ("GET", f"/admin/brands/{uuid.uuid4()}"),
                 ("POST", "/admin/brands"), ("PATCH", f"/admin/brands/{uuid.uuid4()}"), ("GET", "/admin/sources"),
                 ("GET", f"/admin/sources/{uuid.uuid4()}"), ("POST", "/admin/sources"), ("PATCH", f"/admin/sources/{uuid.uuid4()}"),
-                ("POST", "/admin/jobs"), ("GET", "/admin/jobs"), ("GET", f"/admin/jobs/{uuid.uuid4()}"), ("GET", "/admin/audit")]
+                ("POST", "/admin/jobs"), ("GET", "/admin/jobs"), ("GET", f"/admin/jobs/{uuid.uuid4()}"), ("GET", "/admin/audit"),
+                ("GET", "/admin/brand-discovery"), ("GET", "/admin/brand-discovery/candidates"),
+                ("GET", f"/admin/brand-discovery/candidates/{uuid.uuid4()}"),
+                ("POST", f"/admin/brand-discovery/candidates/{uuid.uuid4()}/actions")]
 
 
 def call(c, method, path, body=None, csrf=True):
@@ -58,9 +61,16 @@ def test_admin_route_list_matches_the_tested_matrix():
     """Every /admin operation in the OpenAPI schema is in ADMIN_ROUTES, so the 401/403 matrix above cannot miss a new one."""
     from app.main import app
     ops = {(m.upper(), p) for p, item in app.openapi()["paths"].items() if p.startswith("/admin") for m in item}
-    tested = {(m, p.replace(p.split("/")[-1], "{id}") if len(p.split("/")) > 3 else p) for m, p in ADMIN_ROUTES}
-    norm = lambda path: "/".join("{id}" if "{" in part else part for part in path.split("/"))  # noqa: E731
-    assert {(m, norm(p)) for m, p in ops} == tested and len(ops) == 13
+    def is_id(part: str) -> bool:
+        try:
+            uuid.UUID(part)
+            return True
+        except ValueError:
+            return "{" in part
+
+    norm = lambda path: "/".join("{id}" if is_id(part) else part for part in path.split("/"))  # noqa: E731
+    tested = {(m, norm(p)) for m, p in ADMIN_ROUTES}
+    assert {(m, norm(p)) for m, p in ops} == tested and len(ops) == 17
 
 
 def test_legacy_api_key_does_not_grant_session_admin(make_client):

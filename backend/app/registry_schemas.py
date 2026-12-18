@@ -146,6 +146,7 @@ class BrandOut(BaseModel):
     country_code: str | None
     is_active: bool
     discovery_method: str
+    verification_state: str = "curated"  # curated | provisional (auto, article evidence only) | website_verified
     industries: list[TermOut]
     business_models: list[TermOut]
     aliases: list[str]

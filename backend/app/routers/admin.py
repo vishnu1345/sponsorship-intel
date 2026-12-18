@@ -11,6 +11,10 @@ X-Admin-API-Key routes remain for scripts and are not used by the browser.
     POST /admin/jobs {kind: crawl|rescore, force?}  202 + job id; 409 when one is already queued/running
     GET  /admin/jobs, GET /admin/jobs/{id}      status, timestamps, counts, sanitized error
     GET  /admin/audit                           recent audited actions
+    GET  /admin/brand-discovery                 Phase 15A pipeline summary (candidate states, links, last cycle)
+    GET  /admin/brand-discovery/candidates      filter by status / q; reasons, scores, verification states
+    GET  /admin/brand-discovery/candidates/{id} evidence mentions, decision log, enrichments
+    POST /admin/brand-discovery/candidates/{id}/actions {action: reconsider|reject}   audited override
 """
 
 from __future__ import annotations
@@ -146,6 +150,7 @@ class JobIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: Literal[*ADMIN_JOB_KINDS]
     force: bool = False  # crawl only: ignore per-source minimum intervals/backoff (use sparingly)
+    reconsider: bool = False  # brand_discovery only: re-evaluate every unresolved candidate
 
 
 @router.post("/jobs", status_code=status.HTTP_202_ACCEPTED)
@@ -153,12 +158,16 @@ def create_job(body: JobIn, admin: AdminWrite, db: DbSession, response: Response
     """Queues a job and returns at once; a worker picks it up within a few seconds. One active job per kind."""
     if body.force and body.kind != "crawl":
         raise HTTPException(422, detail="force applies to crawl jobs only")
+    if body.reconsider and body.kind != "brand_discovery":
+        raise HTTPException(422, detail="reconsider applies to brand_discovery jobs only")
+    params = {"force": True} if body.force else ({"reconsider": True} if body.reconsider else {})
     try:
-        job = jobs.enqueue(db, body.kind, {"force": True} if body.force else {}, admin.id)
+        job = jobs.enqueue(db, body.kind, params, admin.id)
     except jobs.ActiveJob as e:
         raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "job_already_active", "job_id": str(e.job_id),
                             "message": f"A {body.kind} job is already queued or running."}) from None
-    audit.record(db, admin, "job.create", "job", job.id, {"kind": body.kind, "force": body.force})
+    audit.record(db, admin, "job.create", "job", job.id, {"kind": body.kind, "force": body.force,
+                                                          "reconsider": body.reconsider})
     db.commit()
     response.headers["Location"] = f"/admin/jobs/{job.id}"
     return jobs.job_out(job)
@@ -193,3 +202,69 @@ def list_audit(admin: AdminUser, db: DbSession, page: PageParam = DEFAULT_PAGE,
     return {"items": [{"id": str(r.id), "actor": r.actor_label, "action": r.action, "target_type": r.target_type,
                        "target_id": r.target_id, "details": r.details, "created_at": r.created_at.isoformat()} for r in rows],
             "total": total, "page": page, "page_size": page_size}
+
+
+# ------------------------------------------------------------------------------------- brand discovery (15A)
+CandidateStatus = Literal["pending", "uncertain", "rejected", "ambiguous", "registered", "matched_existing"]
+
+
+@router.get("/brand-discovery")
+def brand_discovery_summary(admin: AdminUser, db: DbSession) -> dict:
+    from app.brand_discovery import views
+    from app.brand_discovery.config import get_brand_discovery_settings
+
+    try:
+        policy = get_brand_discovery_settings().policy.as_dict()
+    except Exception:  # noqa: BLE001: settings are the worker's; the API still reports data without them
+        policy = None
+    return {**views.summary(db), "policy": policy}
+
+
+@router.get("/brand-discovery/candidates")
+def brand_discovery_candidates(admin: AdminUser, db: DbSession, page: PageParam = DEFAULT_PAGE,
+                               page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+                               status_filter: Annotated[CandidateStatus | None, Query(alias="status")] = None,
+                               q: Annotated[str | None, Query(max_length=100)] = None) -> dict:
+    from app.brand_discovery import views
+
+    items, total = views.list_candidates(db, status=status_filter, q=q.strip() or None if q else None,
+                                         limit=page_size, offset=(page - 1) * page_size)
+    return {"items": items, "total": total, "page": page, "page_size": page_size}
+
+
+@router.get("/brand-discovery/candidates/{candidate_id}")
+def brand_discovery_candidate(candidate_id: uuid.UUID, admin: AdminUser, db: DbSession) -> dict:
+    from app.brand_discovery import views
+
+    detail = views.candidate_detail(db, candidate_id)
+    if detail is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Candidate not found")
+    return detail
+
+
+class CandidateActionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["reconsider", "reject"]
+
+
+@router.post("/brand-discovery/candidates/{candidate_id}/actions")
+def brand_discovery_candidate_action(candidate_id: uuid.UUID, body: CandidateActionIn, admin: AdminWrite,
+                                     db: DbSession) -> dict:
+    """Optional override (routine processing needs none). Does not touch brands: deactivate a registered brand in the
+    brand console. Audited."""
+    from app.brand_discovery import views
+    from app.brand_discovery.config import get_brand_discovery_settings
+    from app.brand_discovery.rules import Policy
+    from app.brand_discovery.service import admin_override
+
+    try:
+        version = get_brand_discovery_settings().policy.version
+    except Exception:  # noqa: BLE001
+        version = Policy().version
+    try:
+        admin_override(db, candidate_id, body.action, f"admin:{admin.id}", version)
+    except LookupError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Candidate not found") from None
+    audit.record(db, admin, f"brand_candidate.{body.action}", "brand_candidate", candidate_id, {})
+    db.commit()
+    return views.candidate_detail(db, candidate_id)

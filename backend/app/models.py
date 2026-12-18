@@ -139,7 +139,10 @@ class CreatorProfile(TimestampMixin, Base):
 # =============================================================================================
 
 CLASSIFICATION_TYPES = ("industry", "business_model")
-BRAND_DISCOVERY_METHODS = ("manual", "seed")
+BRAND_DISCOVERY_METHODS = ("manual", "seed", "auto")
+# Phase 15A: curated = manual/seed entry; provisional = auto-registered from article evidence only;
+# website_verified = auto-registered and its official website was verified.
+BRAND_VERIFICATION_STATES = ("curated", "provisional", "website_verified")
 SOURCE_ORIGINS = ("manual", "seed")
 SOURCE_TYPES = ("rss", "news_website", "brand_website", "sitemap", "press_release", "public_api")
 LANGUAGE_CODE_PATTERN = r"^[a-z]{2}(-[A-Z]{2})?$"
@@ -221,6 +224,7 @@ class Brand(TimestampMixin, Base):
         CheckConstraint("char_length(name) BETWEEN 1 AND 200", name="ck_brands_name_length"),
         CheckConstraint("char_length(normalized_name) >= 1", name="ck_brands_normalized_name_nonempty"),
         CheckConstraint(_in_list("discovery_method", BRAND_DISCOVERY_METHODS), name="ck_brands_discovery_method"),
+        CheckConstraint(_in_list("verification_state", BRAND_VERIFICATION_STATES), name="ck_brands_verification_state"),
         CheckConstraint("country_code ~ '^[A-Z]{2}$'", name="ck_brands_country_code_format"),
         Index("ix_brands_name", "name"),
         Index("ix_brands_normalized_name", "normalized_name"),
@@ -241,6 +245,7 @@ class Brand(TimestampMixin, Base):
     country_code: Mapped[str | None] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     discovery_method: Mapped[str] = mapped_column(Text, nullable=False, server_default="manual")
+    verification_state: Mapped[str] = mapped_column(Text, nullable=False, server_default="curated")
 
     aliases: Mapped[list["BrandAlias"]] = relationship(
         back_populates="brand", cascade="all, delete-orphan", passive_deletes=True,
@@ -850,7 +855,7 @@ class DiscoveryEvidence(Base):
 # =============================================================================================
 
 EMBEDDING_VERSION_STATUSES = ("candidate", "active", "retired")
-BRAND_NICHE_METHODS = ("manual", "seed")
+BRAND_NICHE_METHODS = ("manual", "seed", "auto_inferred")
 NICHE_SLUG_PATTERN = r"^[a-z0-9]+(-[a-z0-9]+)*$"
 
 
@@ -922,7 +927,8 @@ class Niche(TimestampMixin, Base):
 
 
 class BrandNiche(Base):
-    """Curated brand <-> niche association (manual or seed). Never created from embedding similarity."""
+    """Brand <-> niche association: curated (manual/seed) or `auto_inferred` by Phase 15A keyword rules over article
+    evidence (provenance in brand_enrichments). Never created from embedding similarity."""
 
     __tablename__ = "brand_niches"
     __table_args__ = (
@@ -1593,7 +1599,7 @@ class Pitch(TimestampMixin, Base):
 # =============================================================================================
 # Phase 14: administrator audit log and PostgreSQL-backed admin jobs (shared platform data; no tenant ownership).
 # =============================================================================================
-ADMIN_JOB_KINDS = ("crawl", "rescore")
+ADMIN_JOB_KINDS = ("crawl", "rescore", "brand_discovery")
 ADMIN_JOB_STATUSES = ("queued", "running", "succeeded", "failed")
 
 
@@ -1643,3 +1649,151 @@ class AdminJob(Base):
     result: Mapped[dict | None] = mapped_column(JSONB)  # counts only
     error_code: Mapped[str | None] = mapped_column(Text)
     error_message: Mapped[str | None] = mapped_column(Text)  # sanitized, <= 300 chars
+
+
+# --------------------------------------------------------------------------- Phase 15A: automatic brand discovery
+BRAND_CANDIDATE_STATUSES = ("pending", "uncertain", "rejected", "ambiguous", "registered", "matched_existing")
+IDENTITY_VERIFICATION_STATES = ("unverified", "article_evidence", "multi_source")
+WEBSITE_VERIFICATION_STATES = ("not_attempted", "unavailable", "verified", "not_found", "failed")
+BRAND_ENRICHMENT_ATTRIBUTES = ("industry", "business_model", "niche", "alias", "description", "website")
+BRAND_ENRICHMENT_METHODS = ("rule", "llm", "legal_suffix", "website")
+BRAND_ENRICHMENT_STATUSES = ("inferred", "verified")
+
+
+class BrandCandidate(TimestampMixin, Base):
+    """A potential brand aggregated from unresolved article mentions (one row per normalized name; different names are
+    never merged here). Decisions are deterministic, versioned (`policy_version`) and logged in brand_discovery_decisions.
+    `score` is a rule-point total, NOT a probability."""
+
+    __tablename__ = "brand_candidates"
+    __table_args__ = (
+        UniqueConstraint("normalized_name", name="uq_brand_candidates_normalized_name"),
+        CheckConstraint(_in_list("status", BRAND_CANDIDATE_STATUSES), name="ck_brand_candidates_status"),
+        CheckConstraint(_in_list("identity_verification", IDENTITY_VERIFICATION_STATES),
+                        name="ck_brand_candidates_identity_verification"),
+        CheckConstraint(_in_list("website_verification", WEBSITE_VERIFICATION_STATES),
+                        name="ck_brand_candidates_website_verification"),
+        CheckConstraint("char_length(normalized_name) BETWEEN 1 AND 200", name="ck_brand_candidates_name_length"),
+        CheckConstraint("status NOT IN ('registered', 'matched_existing') OR brand_id IS NOT NULL",
+                        name="ck_brand_candidates_resolved_brand"),
+        Index("ix_brand_candidates_status", "status"),
+        Index("ix_brand_candidates_brand_id", "brand_id"),
+        Index("ix_brand_candidates_needs_evaluation", "next_attempt_at", postgresql_where=text("needs_evaluation")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    normalized_name: Mapped[str] = mapped_column(Text, nullable=False)
+    display_name: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    entity_type: Mapped[str] = mapped_column(Text, nullable=False, server_default="organization")
+    mention_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    article_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    source_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    first_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    needs_evaluation: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    evaluated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    policy_version: Mapped[str | None] = mapped_column(Text)
+    score: Mapped[int | None] = mapped_column(Integer)
+    reasons: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")  # rule codes
+    features: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    identity_verification: Mapped[str] = mapped_column(Text, nullable=False, server_default="unverified")
+    website_verification: Mapped[str] = mapped_column(Text, nullable=False, server_default="not_attempted")
+    website: Mapped[str | None] = mapped_column(Text)  # only a VERIFIED official website
+    website_evidence: Mapped[dict | None] = mapped_column(JSONB)
+    brand_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("brands.id", ondelete="SET NULL", name="fk_brand_candidates_brand_id_brands"))
+    provenance: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default="{}")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)  # sanitized
+    enriched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BrandCandidateMention(Base):
+    """Evidence link: an article_entities mention aggregated into a candidate (cascades with the mention)."""
+
+    __tablename__ = "brand_candidate_mentions"
+    __table_args__ = (
+        UniqueConstraint("entity_id", name="uq_brand_candidate_mentions_entity"),
+        Index("ix_brand_candidate_mentions_candidate_id", "candidate_id"),
+        Index("ix_brand_candidate_mentions_article_id", "article_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    candidate_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("brand_candidates.id", ondelete="CASCADE", name="fk_bcm_candidate"), nullable=False)
+    entity_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("article_entities.id", ondelete="CASCADE", name="fk_bcm_entity"), nullable=False)
+    article_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("articles.id", ondelete="CASCADE", name="fk_bcm_article"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class BrandDiscoveryDecision(Base):
+    """Append-only decision log: one row whenever a candidate's outcome (status, reasons or policy version) changes.
+    `actor` is 'pipeline' or 'admin:<user id>'. Evidence holds ids and short quoted spans only."""
+
+    __tablename__ = "brand_discovery_decisions"
+    __table_args__ = (
+        Index("ix_brand_discovery_decisions_candidate", "candidate_id", text("created_at DESC")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    candidate_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("brand_candidates.id", ondelete="CASCADE", name="fk_bdd_candidate"), nullable=False)
+    from_status: Mapped[str | None] = mapped_column(Text)
+    to_status: Mapped[str] = mapped_column(Text, nullable=False)
+    policy_version: Mapped[str] = mapped_column(Text, nullable=False)
+    score: Mapped[int | None] = mapped_column(Integer)
+    reasons: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    evidence: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    brand_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))  # no FK: the log outlives brand edits
+    actor: Mapped[str] = mapped_column(Text, nullable=False, server_default="pipeline")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class BrandEnrichment(Base):
+    """Provenance of automatically added brand metadata. `status='inferred'` = derived by rules/LLM from evidence, not a
+    verified fact; `verified` = confirmed against a verified source (e.g. the official website)."""
+
+    __tablename__ = "brand_enrichments"
+    __table_args__ = (
+        UniqueConstraint("brand_id", "attribute", "value", name="uq_brand_enrichments_value"),
+        CheckConstraint(_in_list("attribute", BRAND_ENRICHMENT_ATTRIBUTES), name="ck_brand_enrichments_attribute"),
+        CheckConstraint(_in_list("method", BRAND_ENRICHMENT_METHODS), name="ck_brand_enrichments_method"),
+        CheckConstraint(_in_list("status", BRAND_ENRICHMENT_STATUSES), name="ck_brand_enrichments_status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    brand_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("brands.id", ondelete="CASCADE", name="fk_brand_enrichments_brand"), nullable=False)
+    attribute: Mapped[str] = mapped_column(Text, nullable=False)
+    value: Mapped[str] = mapped_column(Text, nullable=False)
+    method: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    policy_version: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class InferenceCache(Base):
+    """Cached local-LLM decisions keyed by sha256(task, model, input), so a decision is never recomputed."""
+
+    __tablename__ = "inference_cache"
+
+    cache_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    task: Mapped[str] = mapped_column(Text, nullable=False)
+    model: Mapped[str] = mapped_column(Text, nullable=False)
+    result: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class PipelineState(Base):
+    """Small persistent key/value state for background stages (e.g. the registry fingerprint last relinked)."""
+
+    __tablename__ = "pipeline_state"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    value: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

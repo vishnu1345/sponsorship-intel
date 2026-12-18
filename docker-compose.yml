@@ -221,6 +221,22 @@ services:
       # Query-embedding endpoint for search (internal network only; no published port). 0 disables it.
       QUERY_EMBEDDING_PORT: ${QUERY_EMBEDDING_PORT:-8001}
       QUERY_EMBEDDING_CONCURRENCY: ${QUERY_EMBEDDING_CONCURRENCY:-2}
+      # Phase 15A: automatic brand discovery/registration/enrichment/relinking after every processing cycle.
+      BRAND_DISCOVERY_ENABLED: ${BRAND_DISCOVERY_ENABLED:-true}
+      BRAND_DISCOVERY_MIN_REGISTER_SCORE: ${BRAND_DISCOVERY_MIN_REGISTER_SCORE:-4}
+      BRAND_DISCOVERY_MIN_SCORE_SHORT_NAMES: ${BRAND_DISCOVERY_MIN_SCORE_SHORT_NAMES:-5}
+      BRAND_DISCOVERY_EVALUATE_BATCH: ${BRAND_DISCOVERY_EVALUATE_BATCH:-200}
+      BRAND_DISCOVERY_RELINK_BATCH: ${BRAND_DISCOVERY_RELINK_BATCH:-200}
+      # Local LLM only for industries the rules cannot decide (bounded per cycle, cached). Needs the `llm` profile;
+      # when Ollama is not running the brand simply keeps no industry and is retried a few times.
+      BRAND_ENRICHMENT_LLM_PROVIDER: ${BRAND_ENRICHMENT_LLM_PROVIDER:-ollama}
+      BRAND_ENRICHMENT_LLM_MAX_CALLS: ${BRAND_ENRICHMENT_LLM_MAX_CALLS:-3}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:1.7b}
+      # Website verification needs a (free, self-hosted) search provider; disabled -> "unavailable", nothing guessed.
+      SEARCH_PROVIDER: ${SEARCH_PROVIDER:-disabled}
+      SEARXNG_BASE_URL: ${SEARXNG_BASE_URL:-}
+      BRAND_WEBSITE_CHECKS_PER_CYCLE: ${BRAND_WEBSITE_CHECKS_PER_CYCLE:-5}
     volumes:
       - model-cache:/models
     depends_on:
