@@ -4,7 +4,7 @@ Foundation for the Sponsorship Intel SaaS: a **Next.js (App Router, TypeScript)*
 a **FastAPI (Python 3.12)** backend and **PostgreSQL 17 + pgvector**, all run locally with
 Docker Compose. Only free, open-source tooling is used.
 
-> Status: Phase 9. Email/password auth (Argon2id, JWT in HttpOnly cookies, CSRF protection),
+> Status: Phase 10. Email/password auth (Argon2id, JWT in HttpOnly cookies, CSRF protection),
 > per-user tenant isolation, and **creator onboarding** (profile, categories, terms acceptance).
 > Instagram details are **self-reported and unverified**: there is no Instagram integration yet (the Basic
 > Display API is discontinued; a future phase will use Meta's official APIs for Business/Creator accounts).
@@ -39,6 +39,14 @@ Docker Compose. Only free, open-source tooling is used.
 > compatibility thresholds. Every lead carries a full breakdown and deterministic, evidence-based reasons. Scores are
 > **ranking scores, not probabilities** of sponsorship, collaboration or revenue. Creators read their own leads and
 > give feedback at `/creators/me/leads`; nothing is sent to anyone (no notifications, no outreach).
+> Phase 10 adds the **creator research workspace**: an Opportunities section on `/dashboard` (filters, pagination,
+> explicit collaboration vs potential opportunity vs brand intelligence) and a detail page
+> `/dashboard/opportunities/[leadId]` with the brand overview, opportunity dates (known vs fallback), the score
+> breakdown as an **experimental ranking indicator**, safely rendered evidence, **public brand contacts** with
+> provenance, verification status and a deterministic suitability order, and a **manual CRM**: one private
+> creator–brand relationship per brand (stages new → researching → contacted → awaiting reply → interested /
+> not interested → closed, with history) plus private research notes. Contacts are added only from verifiable public
+> sources (no guessing, no SMTP probing); nothing is sent, and copying or opening a contact never changes the stage.
 
 ## Quick start
 
@@ -87,6 +95,14 @@ cd frontend && npm run typecheck && npm run lint && npm test && npm run build   
 cd frontend && npx playwright install chromium && npm run test:e2e              # browser flow (stack running)
 set -a; . ./.env; set +a; python3 scripts/e2e_registry.py   # registry checks (after the seed)
 python3 scripts/e2e_auth.py                     # API checks via the proxy (run last: trips the rate limit)
+
+# Research/CRM browser workflow (Phase 10): SYNTHETIC fixtures in their own <POSTGRES_DB>_e2e_test database
+docker compose --profile e2e up -d --build --wait e2e-backend e2e-frontend
+export E2E_PASSWORD="e2e $(openssl rand -hex 24)"          # test-only password for the synthetic creators
+docker compose --profile e2e exec -T -e E2E_PASSWORD="$E2E_PASSWORD" e2e-backend python -m tests.e2e_fixtures load
+cd frontend && E2E_RESEARCH_BASE_URL=http://localhost:3100 \
+  E2E_RERUN_CMD="cd .. && docker compose --profile e2e exec -T e2e-backend python -m tests.e2e_fixtures rematch" \
+  npx playwright test e2e/research.spec.ts
 ```
 
 ## URLs

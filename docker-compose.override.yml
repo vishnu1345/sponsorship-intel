@@ -43,3 +43,16 @@ services:
       # Keep container-built (Linux) node_modules and .next out of the bind mount.
       - /app/node_modules
       - /app/.next
+
+  # Phase 10 browser e2e (profile e2e): same source mounts as backend/frontend.
+  e2e-backend:
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/tests:/app/tests
+      - ./backend/alembic:/app/alembic
+
+  e2e-frontend:
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next

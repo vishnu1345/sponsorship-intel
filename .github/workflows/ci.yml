@@ -157,6 +157,17 @@ jobs:
           docker compose exec -T backend python -m app.matching.review runs --limit 1 | grep -q '"status": "completed"'
           docker compose exec -T backend python -m app.matching.review events --limit 5
 
+      - name: Start the e2e profile with SYNTHETIC research fixtures (own <db>_e2e_test database)
+        # Phase 10. Invented brands/contacts on *.example.com, never the real dataset; no network, no models.
+        run: |
+          pw="e2e $(openssl rand -hex 24)"
+          echo "::add-mask::$pw"
+          echo "E2E_PASSWORD=$pw" >> "$GITHUB_ENV"
+          docker compose --profile e2e up -d --build --wait e2e-backend e2e-frontend
+          docker compose --profile e2e exec -T -e E2E_PASSWORD="$pw" e2e-backend python -m tests.e2e_fixtures load \
+            | tee e2e-fixtures.txt
+          grep -q "SYNTHETIC e2e fixtures loaded: 4 leads" e2e-fixtures.txt
+
       - name: Discovery agent CLI completes a bounded manual run with the mock provider (no model, no web)
         # The `ollama` service (profile llm) is never started in CI: no model downloads. The agent
         # logic is covered by the deterministic tests above (scripted LLM, mocked HTTP and search).
@@ -180,11 +191,14 @@ jobs:
           npx playwright install --with-deps chromium
 
       # Runs before e2e_auth.py, which deliberately trips the login rate limit at the end.
-      - name: Browser end-to-end tests (signup -> login -> onboarding -> dashboard)
+      - name: Browser end-to-end tests (onboarding journey + research/CRM workflow)
         working-directory: frontend
         env:
           CI: "1"
           E2E_BASE_URL: http://localhost:3000
+          E2E_RESEARCH_BASE_URL: http://localhost:3100
+          # Runs from frontend/: COMPOSE_FILE is relative to the repository root.
+          E2E_RERUN_CMD: cd .. && docker compose --profile e2e exec -T e2e-backend python -m tests.e2e_fixtures rematch
         run: npm run test:e2e
 
       - name: Upload Playwright report on failure
@@ -206,6 +220,7 @@ jobs:
           grep -q "sources: created=0, updated=0, unchanged=3" seed-second-run.txt
           grep -q "niches: created=0, unchanged=28" seed-second-run.txt
           grep -q "brand_niches: created=0, unchanged=4" seed-second-run.txt
+          grep -q "brand_contacts: created=0, unchanged=7, skipped=0" seed-second-run.txt
           set -a; . ./.env; set +a
           python3 scripts/e2e_registry.py
 

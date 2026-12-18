@@ -23,8 +23,11 @@ stack, environment variables or commands change.
 - **Phase 8:** hierarchical niche taxonomy with curated brand links, versioned multilingual embeddings
   (articles, brands, niches) with controlled activation, HNSW indexes, keyword / semantic / hybrid search
   (`GET /search`), shared by the discovery agent. No personalized matching or automated niche classification.
-- **Phase 9 (current):** explainable intent scoring of reviewed brand events and personalized, private creator
+- **Phase 9:** explainable intent scoring of reviewed brand events and personalized, private creator
   recommendations (leads) with feedback, notification-eligibility rules (nothing is sent) and a daily matching worker.
+- **Phase 10 (current):** creator research workspace: opportunity dashboard and lead detail page, shared public brand
+  contacts with provenance and suitability ranking, and a manual, tenant-owned CRM (relationship stages, history,
+  private notes). No contact discovery, outreach, messaging, negotiation, contracts or payments.
 
 No outreach, notifications or payments, no paid APIs, no cloud services, no Kubernetes.
 
@@ -1616,6 +1619,194 @@ CSRF, reruns keep feedback, matching profile validation, rate limit, search expo
 `RUN_MODEL_TESTS=1`. All fixtures are synthetic (`fixtures.example.com`, invented brands) and live in `_test`.
 
 
+## Phase 10: creator research workspace, public brand contacts and a manual CRM
+
+Lets creators explore their recommendations, inspect evidence and score explanations, view **public business
+contacts** of the brand, and keep a **manual pipeline** with private notes. **Not** in this phase: automated contact
+discovery or enrichment, email/Instagram/WhatsApp sending, outreach, negotiation, contracts, payments, autonomous
+CRM updates, Kanban boards.
+
+### Separate concepts (never derived from one another)
+
+| Concept | Owner / table | Changed by |
+|---|---|---|
+| Recommendation state | `leads.status` (active, saved, dismissed, expired, withdrawn) | matching worker + creator feedback |
+| Eligibility | `leads.score_breakdown.final.eligible` | matching worker |
+| **CRM stage** | `creator_brand_relationships.crm_stage` | **the creator only** (`PATCH …/status`) |
+| Creator feedback | `leads.relevance_feedback`, `lead_feedback` | creator |
+| Notification eligibility | computed (`app/matching/notifications.py`) | nobody sends anything |
+
+`opportunity_kind` (computed by the backend, `app/matching/presentation.py`): `explicit_collaboration` (a reviewer
+confirmed creator collaboration), `potential` (a marketing signal: launch, campaign, seasonal, partnership,
+recruitment/invitation not yet confirmed; collaboration is inferred), `brand_intelligence` (funding, expansion,
+general news: context only).
+
+### Schema (migration `0009`, additive)
+
+**`brand_contacts`** (shared platform data: no creator columns). `id, brand_id → brands (CASCADE), contact_type,
+contact_value` (as published), `normalized_value` (duplicate detection), `department, contact_name, job_title,
+description, source_url, source_kind, discovery_method (manual|seed), verification_status
+(unverified|source_verified|stale|invalid), last_verified_at, is_active (default true), admin_notes` (internal, never
+returned to creators), timestamps. **`UNIQUE(brand_id, contact_type, normalized_value)`**: the same address may
+belong to several brands (agencies, parent companies). CHECKs: vocabularies; `source_verified` ⇒ `source_url` and
+`last_verified_at`; lengths.
+
+| `contact_type` | | `department` (suitability tier) |
+|---|---|---|
+| `email` | syntax-validated (`email-validator`, no DNS, no SMTP), personal webmail domains refused | `influencer_partnerships` (1) |
+| `contact_form` | official contact form URL | `brand_partnerships` (2) |
+| `partnership_page` | official collaboration page (tier ≤ 3 even when its department is unknown) | `marketing` (4), `public_relations` (5) |
+| `instagram` | `instagram.com/<handle>` only | `business_development` (6), `general_inquiries` (7) |
+| `linkedin` | `linkedin.com/company|school|showcase|in/<slug>` only | `customer_support` (8), `unknown` (9) |
+| `other_url` | any other public business page (http/https, public host, no credentials) | |
+
+Vocabularies live in `app/contacts/config.py` (single source; extend there **and** in the model CHECK lists via a
+migration). Normalization (`app/contacts/service.py`): email lowercased whole (display value kept as entered);
+URLs via the registry `normalize_url` + `source_identity_url`; Instagram/LinkedIn reduced to the profile identity.
+
+**`creator_brand_relationships`** (tenant-owned): `id, creator_id → creator_profiles (CASCADE), brand_id,
+crm_stage (default new), first_contacted_at, last_contacted_at, contact_source ('creator_reported')`, timestamps;
+`UNIQUE(creator_id, brand_id)`. Created **lazily and idempotently** (`INSERT … ON CONFLICT DO NOTHING`, then
+`SELECT … FOR UPDATE`) on the first stage change or note. A lead without a row shows `new`. All leads of the creator
+for that brand share it (leads join on `(creator_id, brand_id)`).
+
+**`crm_status_history`** (append-only): `relationship_id, creator_id` (composite FK to the relationship, so the
+owner always matches), `lead_id` (the lead the change was made from; SET NULL), `previous_stage, new_stage`
+(CHECK `previous IS DISTINCT FROM new`: no no-op rows), `actor ('creator')`, `change_source ('manual')`, `reason`
+(≤ 500), `created_at` (taken **after** the row lock, so the history order is the commit order).
+
+**`creator_brand_notes`**: `relationship_id, creator_id` (composite FK), optional `lead_id`, `content` (1–5000
+chars, no control characters except newline/tab), timestamps. Stored verbatim and rendered as **text** (React
+escaping, `white-space: pre-wrap`); never HTML.
+
+### Contact provenance and verification
+
+- `source_verified` = the contact was **observed at `source_url` on `last_verified_at`**. It does **not** mean the
+  address delivers mail, that a person works there, has authority, is interested, or agrees to be contacted.
+- A named person or job title requires a `source_url` (no inferred roles). No address is ever generated from
+  patterns or employee names.
+- **Freshness policy:** a `source_verified` contact older than `CONTACT_FRESHNESS_DAYS` (90) is **shown as stale**
+  (`effective_status`) and flagged `needs_reverification`; nothing is deleted or rewritten. Re-verifying
+  (`PATCH {"verification_status": "source_verified"}`) sets `last_verified_at = now`; marking `stale`/`invalid` keeps
+  the previous date.
+- **One write path:** `create_contact` / `update_contact` validate everything (types, normalization, provenance,
+  dates, duplicates with the unique constraint as backstop). The admin API and the seed use them; future crawlers,
+  agents and enrichment providers must too, each with its own `discovery_method` value (added by migration).
+
+**Suitability ranking** (`rank_contacts`, deterministic, `SuitabilityPolicy` in `config.py`): tier by department
+(partnership pages lifted to tier 3), then verification (verified > unverified > stale), then most recently verified,
+then id. Inactive and `invalid` contacts are excluded. Every item gets a label and an explanation; support and
+general channels say they are not meant for partnership requests (and when nothing better exists). It is an ordering
+by documented purpose, **not** a probability of a reply.
+
+### Seeded real contacts (verified manually on 2026-12-18; the application fetched nothing)
+
+| Brand | Contact | Type / department | Source |
+|---|---|---|---|
+| Mamaearth | `support@mamaearth.in` | email / customer_support | `https://mamaearth.in/` (schema.org `contactPoint`, `contactType: customer service`) |
+| Mamaearth | `https://support.mamaearth.in/support/home` | other_url / customer_support | the website's "Contact" link |
+| Mamaearth | `instagram.com/mamaearth.in`, `linkedin.com/company/mama-earth-in` | instagram, linkedin / unknown | footer links on `https://mamaearth.in/` |
+| boAt | `https://support.boat-lifestyle.com/` | other_url / customer_support | linked from `https://www.boat-lifestyle.com/` |
+| boAt | `instagram.com/boat.nirvana`, `linkedin.com/company/boat-lifestyle` | instagram, linkedin / unknown | footer links on `https://www.boat-lifestyle.com/` |
+| Zivame | **none** | | `zivame.com` answered 403 (bot protection): nothing could be verified |
+
+No partnership or marketing contact was published on the pages checked, so none is stored. An address found only
+in a script configuration variable on boAt's site was **not** used. Seed contacts are `discovery_method='seed'`,
+`source_verified` with the fixed verification date (they turn stale after 90 days unless re-verified). The seed
+never modifies existing rows (admin edits survive) and creates no duplicates (second run: `unchanged=7`).
+
+### CRM stages and transitions (`app/crm.py`)
+
+| Stage | Meaning | Allowed next stages |
+|---|---|---|
+| `new` | no action recorded (also shown without a relationship row) | researching, contacted, interested, not_interested, closed |
+| `researching` | the creator is researching the brand | new, contacted, interested, not_interested, closed |
+| `contacted` | the creator reports reaching out (sets `first/last_contacted_at`, `creator_reported`) | researching, awaiting_reply, interested, not_interested, closed |
+| `awaiting_reply` | waiting for an answer (**requires a recorded contact**) | contacted, interested, not_interested, closed |
+| `interested` | the creator reports the brand expressed interest (**only by explicit creator update**) | contacted, awaiting_reply, not_interested, closed |
+| `not_interested` | the brand declined / the creator decided against it | researching, contacted, interested, closed |
+| `closed` | closed for now | researching, contacted, interested (reopen) |
+
+Permissive by design (manual corrections and reopening). Same stage → `changed: false`, no history row. `contacted`
+accepts an optional `contacted_at` (timezone required, last 365 days, not future); first/last contact keep min/max.
+Invalid transitions → **409** with the allowed list. **Never automatic:** the matching worker, scoring, expiry,
+contact copying/opening, notes and feedback do not touch stages (tests assert the matching code does not reference
+the CRM tables; an expired event leaves the relationship untouched). Stage changes never modify lead scores,
+status, feedback or `last_notified_at`.
+
+### API
+
+| Method & path | Notes |
+|---|---|
+| `GET /creators/me/leads` | new: `crm_stage` filter (`new` includes leads without a relationship); items add `opportunity_kind`, `crm` |
+| `GET /creators/me/leads/{id}` | adds brand overview (description, industries, business models, niches), event status / date source / first seen / first published / confirmation / caveats, evidence `summary`, `retrieved_at`, `supports_claim`, `representative`, and `crm.related_leads` |
+| `PATCH /creators/me/leads/{id}/status` | CSRF; `{stage, reason?, contacted_at?}` → `{crm, changed, history_entry, shared_with_leads}` |
+| `GET /creators/me/leads/{id}/status-history` | newest first (≤ 50) |
+| `GET/POST /creators/me/leads/{id}/notes`, `PATCH/DELETE …/notes/{note_id}` | CSRF on writes; notes are brand-wide (shared by the brand's leads) |
+| `GET /brands/{id}/contacts` | creator: only brands that appear in **their own leads** (else 404, same as unknown), active non-invalid contacts, ranked, `limit` ≤ 20, `CONTACTS_RATE_LIMIT_MAX`/window (429); no internal fields (`admin_notes`, normalization, discovery method) and no CRM data. Admin: all fields, `include_inactive` |
+| `POST /brands/{id}/contacts`, `PATCH /brands/{id}/contacts/{cid}` | admin key only (backend port; the web proxy refuses the header); 409 duplicate, 422 validation |
+
+Ownership always comes from the authenticated user's profile (`_owned_lead`); another creator's lead → 404; extra
+body fields (e.g. `creator_id`) → 422. Stage changes run in one transaction with a row lock on the relationship.
+
+### Frontend
+
+- `/dashboard` (now `.dash-page`, wider layout): **Opportunities** section (`app/dashboard/opportunities.tsx`) with
+  status / signal / CRM stage filters, sort by score or recency, pagination (10 per page), loading / empty / error
+  states, cards (logo or initial, brand, title, kind badge with colour **and** text, signal, known vs fallback date,
+  CRM stage, description, one reason, confirmation note, score "84.1 ranking score" + tier, Save/Dismiss/Restore,
+  View details).
+- `/dashboard/opportunities/[leadId]` (`lead-detail.tsx`, `crm.tsx`, `contacts.tsx`): opportunity overview, why this
+  matches (backend scores only, never recalculated, never a percentage), evidence (only `http(s)` links,
+  `target="_blank" rel="noopener noreferrer"`), pipeline (stage select, reason, first/last contacted, recent history,
+  notes CRUD with confirm on delete), brand overview, contacts (copy email / open page with explanations,
+  verification and source link; honest empty state; no "AI discovery" button).
+- Types in `lib/leads.ts` mirror the backend responses; helpers are unit-tested (`tests/unit/leads.test.ts`).
+  No new UI framework; styles in `globals.css` (focus outlines, responsive grid at ≤ 820 px, dark-mode colours).
+
+### Privacy of notes and CRM data
+
+Notes and CRM rows are tenant-owned and returned only through the `/creators/me/...` routes. They are never part of
+brand data, embeddings (`app/embeddings`, `app/matching/inputs.py`), search, agent tools or any LLM call (tests
+assert those modules do not reference the tables). Logs carry no note content.
+
+### Tests
+
+`tests/test_contacts.py` (normalization, invalid values, per-brand uniqueness and DB backstop, provenance rules,
+staleness, full ranking order and exclusions, support-only explanation, update history, admin API incl. 409/422/404,
+creator listing (ranked, no internal fields, bounds, anti-harvesting 404, inactive filter, 401), rate limit, seed
+idempotency with real-only data), `tests/test_crm.py` (default `new`, lazy creation, shared stage across a brand's
+leads, history, no-op changes, CRM filter, transition rules and reopen, CSRF/auth, cross-tenant 404s, notes CRUD and
+validation, HTML stored verbatim, scores/feedback/notification untouched, matching reruns + expiry keep CRM,
+concurrent updates → one relationship and a consistent history chain, DB refuses no-op history rows, detail fields).
+Browser: `frontend/e2e/research.spec.ts` against the `e2e` profile (below).
+
+### Browser e2e with SYNTHETIC data (`docker compose --profile e2e`)
+
+`e2e-backend` (port 8100) and `e2e-frontend` (port 3100) use their own database `<POSTGRES_DB>_e2e_test`
+(created by `python -m tests.e2e_fixtures create-db` before migrations). `python -m tests.e2e_fixtures load`
+(refuses any database not ending in `_test`) resets it, runs the registry seed, creates invented brands
+(Glowleaf Organics, Lumina Haircare, Voltix Audio on `*.example.com`), four accepted events, three **SYNTHETIC**
+Glowleaf contacts (one stale support address) and two creators whose password comes from `E2E_PASSWORD`, then runs
+matching (hashing test embedder). Creator A gets two Glowleaf leads and one Lumina lead; creator B one Voltix lead.
+
+### Verification (2026-12-18)
+
+- Migration `0009` on the populated dev DB: upgrade → downgrade → upgrade clean, `alembic check` clean.
+- Backend suite **703 passed, 5 skipped** (48 new). Frontend typecheck, lint, Vitest (41) and build pass.
+- Seed: first run `brand_contacts: created=7`, second `unchanged=7`.
+- `scripts/verify-stack.sh`, `scripts/e2e_registry.py` (incl. 3 new contact checks), `scripts/e2e_auth.py` pass.
+- Playwright: onboarding spec (3) and research spec (3) pass. The research spec covers login → dashboard (3 cards,
+  explicit vs potential badges, no `%`) → detail → description and known event date → evidence links (`rel`,
+  `target`) → breakdown wording → 3 ranked contacts (stale support last) → copy email (clipboard checked) and open-page
+  link, stage still New → Researching → Contacted with history → note (HTML shown as text) → reload persists → the
+  other Glowleaf lead shows Contacted and the same note → Lumina's empty contacts state → matching rerun keeps stage
+  and note → creator B sees "Opportunity not found" for A's lead and only their own Voltix lead at New.
+- Real dev DB: matching worker `--once` completed (0 eligible events, 0 leads; 16 creators processed); no CRM rows
+  exist and none were created. Real contacts are only the 7 seeded ones above; all synthetic contacts live in
+  `_test` / `_e2e_test` databases.
+
+
 ## Service communication
 
 ```
@@ -1687,6 +1878,9 @@ Copy `.env.example` → `.env` (git-ignored). Compose refuses to start if the DB
 | `MATCHING_INTERVAL_SECONDS` | matching-worker | `86400` | Scheduled reconciliation interval (60 – 604800). |
 | `MATCHING_EMBEDDING_TIMEOUT_SECONDS` | matching-worker | `60` | `/embed-documents` timeout; `QUERY_EMBEDDING_URL` empty = no creator/event embeddings (semantic recorded as missing). |
 | `LEADS_RATE_LIMIT_MAX` / `LEADS_RATE_LIMIT_WINDOW_SECONDS` | backend | `120` / `60` | Lead reads + feedback per creator; `0` disables. |
+| `CONTACTS_RATE_LIMIT_MAX` / `CONTACTS_RATE_LIMIT_WINDOW_SECONDS` | backend | `30` / `60` | Brand-contact reads per creator; `0` disables. |
+| `CONTACT_FRESHNESS_DAYS` | backend | `90` | `source_verified` contacts older than this are shown as stale (not deleted). |
+| `E2E_BACKEND_HOST_PORT` / `E2E_FRONTEND_HOST_PORT` | compose (profile `e2e`) | `8100` / `3100` | Synthetic research e2e stack (`<POSTGRES_DB>_e2e_test`). |
 | `LLM_PROVIDER` | discovery-agent | `ollama` | `ollama` or `mock` (fixed smoke-test policy). No paid/cloud LLM APIs. |
 | `OLLAMA_BASE_URL` / `OLLAMA_MODEL` / `OLLAMA_NUM_CTX` | discovery-agent | `http://ollama:11434` / `qwen3:1.7b` / `8192` | Operator configuration, never model input. |
 | `LLM_TIMEOUT_SECONDS` | discovery-agent | `120` | Per model call (also capped by the remaining run time). |
@@ -1725,6 +1919,8 @@ sponsorship-intel/
 │   │   ├── niches.py          # niche taxonomy rules (slugs, cycles, curated brand links)
 │   │   ├── embeddings/        # versions, inputs, jobs (backfill/coverage/activate/purge), CLI, query server/client
 │   │   ├── search/            # SearchService (keyword, semantic, hybrid RRF), text-search expressions
+│   │   ├── contacts/          # Phase 10: contact vocabularies + suitability policy (config), validation/ranking (service)
+│   │   ├── crm.py             # Phase 10: CRM stages, transitions, history, notes helpers
 │   │   ├── matching/          # Phase 9: config (versioned weights), scoring (pure), facts, inputs, embeddings,
 │   │   │                      #   service (retrieval, ranking, upserts, runs), notifications, review (CLI), settings
 │   │   ├── agents/            # discovery agent: config, llm/, search/, schemas, tools, ledger, validation,
@@ -1749,6 +1945,8 @@ sponsorship-intel/
 │   │                          #   0006 agent runs/candidates, 0007 niches, embedding versions, brand/niche embeddings, HNSW
 │   │                          #   0008 event review fields, creator matching profile, creator/event embeddings,
 │   │                          #   event_intent_scores, leads, lead_feedback, matching_runs
+│   │                          #   0009 brand_contacts, creator_brand_relationships, crm_status_history,
+│   │                          #   creator_brand_notes
 │   ├── tests/                 # conftest (isolated _test DB), test_health, test_auth, test_notes, test_profile,
 │   │                          #   test_registry_{normalization,schema,brands,sources,seed},
 │   │                          #   test_crawler_{normalize,fetch,netsafe,service}, test_rss_worker,
@@ -1889,6 +2087,20 @@ docker compose logs -f matching-worker
 docker compose exec backend pytest -v tests/test_matching_*.py tests/test_leads_api.py
 docker compose exec article-processor env RUN_MODEL_TESTS=1 pytest -s tests/test_matching_eval_models.py \
     tests/test_matching_worked_example.py
+
+# Brand contacts and CRM (see "Phase 10")
+set -a; . ./.env; set +a
+curl -s -H "X-Admin-API-Key: $ADMIN_API_KEY" "http://localhost:8000/brands/<brand-id>/contacts?include_inactive=true"
+curl -s -H "X-Admin-API-Key: $ADMIN_API_KEY" -H 'Content-Type: application/json' -d '{"contact_type":"partnership_page",
+  "contact_value":"https://brand.example.com/collab","department":"brand_partnerships",
+  "source_url":"https://brand.example.com/collab","source_kind":"official_partnership_page",
+  "verification_status":"source_verified"}' http://localhost:8000/brands/<brand-id>/contacts
+curl -s -X PATCH -H "X-Admin-API-Key: $ADMIN_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"verification_status":"source_verified"}' http://localhost:8000/brands/<brand-id>/contacts/<contact-id>  # re-verified now
+curl -s -X PATCH -H "X-Admin-API-Key: $ADMIN_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"is_active":false}' http://localhost:8000/brands/<brand-id>/contacts/<contact-id>                         # deactivate
+docker compose exec backend pytest -v tests/test_contacts.py tests/test_crm.py
+docker compose --profile e2e up -d --build --wait e2e-backend e2e-frontend      # SYNTHETIC research e2e (see README)
 
 # Database shell
 docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
@@ -2075,6 +2287,11 @@ curl -b jar.txt -c jar.txt -X POST $O/api/auth/logout -H "Origin: $O" -H "X-CSRF
    Phase 9: the matching tests (scoring, pipeline, labelled evaluation, worked example) run in the default suite and
    again in the `processor` image (hashing embedder); the matching worker runs once with `QUERY_EMBEDDING_URL`
    empty (no model, no network) and its run history must read `completed`.
+   Phase 10: contact and CRM tests run in the default suite; the second seed run must report 7 unchanged brand
+   contacts; `scripts/e2e_registry.py` checks the admin contact list, the creator anti-harvesting 404 and that admin
+   writes are refused through the proxy; the `e2e` profile (`e2e-backend`, `e2e-frontend`) is started with a random,
+   masked `E2E_PASSWORD`, SYNTHETIC fixtures are loaded into `<db>_e2e_test`, and the Playwright research spec runs
+   the full workflow (including a matching rerun through `E2E_RERUN_CMD` and the cross-creator check).
    The **discovery agent** is tested by the deterministic suite (scripted LLM, mocked HTTP and search); CI then runs
    the agent CLI once with `LLM_PROVIDER=mock` and checks it ends `no_finding`. The `ollama` service is never
    started in CI (no model downloads, no web search, no live sites). On failure the job prints `ps` + logs; it always runs
@@ -2144,6 +2361,20 @@ sudo dnf install -y python3.12 git nodejs docker docker-compose-plugin   # or th
 ```
 
 ## Known limitations
+
+- Phase 10 (contacts and CRM):
+  - **Contacts are manual/seed only.** No crawler, agent or enrichment provider writes contacts yet; real contacts
+    exist only for Mamaearth and boAt (support channels and official social profiles: neither publishes a
+    partnership contact on the pages checked; Zivame's site refused verification, so it has none). Source
+    verification is a one-time manual observation; nothing re-checks it, so contacts simply turn stale after 90 days.
+  - **No deliverability or identity checks:** syntax and domain policy only; personal webmail domains are refused by a
+    fixed list. A named person or role is accepted only with a source URL, but the source itself is not fetched.
+  - **Suitability is a fixed ordering** by documented purpose (not learned, not a probability of a reply).
+  - **CRM:** one shared stage per brand (no per-opportunity stages, no deals, no reminders, no Kanban); contact dates
+    are creator-reported; notes have no full-text search or export; the contacts rate limit and the leads rate limit
+    are in-process (reset on restart, per API process).
+  - **Frontend:** no settings UI for the matching profile; logos are loaded from registry URLs (none are seeded);
+    the detail page reads the breakdown structure of scoring version m9.1.
 
 - Dev-only setup: Next.js runs `next dev`; no production frontend image or reverse proxy yet.
 - Auth is development-grade (see "Development-only security limitations" and "Future production improvements").

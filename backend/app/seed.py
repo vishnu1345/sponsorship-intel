@@ -37,6 +37,10 @@ from app.registry_service import (
     set_brand_website,
     set_source_url,
 )
+from app.seed_data import (
+    SEED_BRAND_CONTACTS,
+    SEED_CONTACTS_VERIFIED_AT,
+)
 from app.seed_data import SEED_BRAND_NICHES, SEED_BRANDS, SEED_NICHES, SEED_SOURCES, SeedBrand, SeedNiche, SeedSource
 
 
@@ -46,13 +50,16 @@ class SeedReport:
     sources: Counter = field(default_factory=Counter)
     niches: Counter = field(default_factory=Counter)
     brand_niches: Counter = field(default_factory=Counter)
+    contacts: Counter = field(default_factory=Counter)
 
     def __str__(self) -> str:
         fmt = lambda c: ", ".join(f"{k}={c[k]}" for k in ("created", "updated", "unchanged", "skipped_manual"))  # noqa: E731
         niche_fmt = lambda c: ", ".join(f"{k}={c[k]}" for k in ("created", "unchanged", "kept_existing"))  # noqa: E731
         return (f"brands: {fmt(self.brands)}\nsources: {fmt(self.sources)}\nniches: {niche_fmt(self.niches)}\n"
                 f"brand_niches: created={self.brand_niches['created']}, unchanged={self.brand_niches['unchanged']}, "
-                f"skipped={self.brand_niches['skipped']}")
+                f"skipped={self.brand_niches['skipped']}\n"
+                f"brand_contacts: created={self.contacts['created']}, unchanged={self.contacts['unchanged']}, "
+                f"skipped={self.contacts['skipped']}")
 
 
 def _brand_snapshot(b: Brand) -> tuple:
@@ -150,6 +157,30 @@ def _seed_brand_niches(db: Session, report: SeedReport) -> None:
                 report.brand_niches["created"] += 1
 
 
+def _seed_brand_contacts(db: Session, report: SeedReport) -> None:
+    """Adds the verified public contacts of SEED brands through the contact service (same validation as the admin
+    API). Existing rows (same brand, type, normalized value) are never modified, so admin edits and later
+    verification records survive; nothing is deleted."""
+    from datetime import datetime
+
+    from app.contacts.service import ContactInput, DuplicateContact, create_contact
+
+    verified_at = datetime.fromisoformat(SEED_CONTACTS_VERIFIED_AT)
+    for brand_name, contacts in SEED_BRAND_CONTACTS.items():
+        brand = db.scalar(select(Brand).where(Brand.normalized_name == normalize_name(brand_name),
+                                              Brand.discovery_method == "seed"))
+        for data in contacts:
+            if brand is None:
+                report.contacts["skipped"] += 1
+                continue
+            try:
+                create_contact(db, brand.id, ContactInput(**data, verification_status="source_verified",
+                                                          last_verified_at=verified_at), discovery_method="seed")
+                report.contacts["created"] += 1
+            except DuplicateContact:
+                report.contacts["unchanged"] += 1
+
+
 def run_seed(db: Session) -> SeedReport:
     report = SeedReport()
     try:
@@ -160,6 +191,7 @@ def run_seed(db: Session) -> SeedReport:
         for n in SEED_NICHES:
             report.niches[_seed_niche(db, n)] += 1
         _seed_brand_niches(db, report)
+        _seed_brand_contacts(db, report)
         db.commit()
     except Exception:
         db.rollback()

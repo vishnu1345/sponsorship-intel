@@ -215,3 +215,43 @@ SEED_BRAND_NICHES: Final[dict[str, list[str]]] = {
     "boAt": ["audio-wearables"],
     "Zivame": ["lingerie-innerwear"],
 }
+
+# Phase 10: public brand contacts, ONLY where the source could actually be checked. Verified by one manual request
+# each on 2026-12-18 (the application itself fetched nothing). No address was guessed or derived from a pattern.
+#   Mamaearth: https://mamaearth.in/ links its Instagram and LinkedIn pages in the footer and declares
+#     support@mamaearth.in as its "customer service" contactPoint in the page's schema.org data; the site's
+#     "Contact" link leads to the support portal https://support.mamaearth.in/support/home.
+#   boAt: https://www.boat-lifestyle.com/ links its support portal https://support.boat-lifestyle.com/ and its
+#     Instagram (boat.nirvana) and LinkedIn pages. No published partnership or marketing contact was found; an
+#     address that only appears in a script configuration variable was NOT used.
+#   Zivame: zivame.com answered 403 (bot protection), so nothing could be verified and no contact is stored.
+# Neither brand publishes an influencer/partnership contact on these pages, so only support and social channels
+# exist: the UI labels their limitations. Re-verify before relying on them (they become stale after 90 days).
+SEED_CONTACTS_VERIFIED_AT: Final[str] = "2026-12-18T10:00:00+00:00"
+SEED_BRAND_CONTACTS: Final[dict[str, list[dict]]] = {
+    "Mamaearth": [
+        {"contact_type": "email", "contact_value": "support@mamaearth.in", "department": "customer_support",
+         "description": "Customer-service contact declared on the official website.",
+         "source_url": "https://mamaearth.in/", "source_kind": "official_website"},
+        {"contact_type": "other_url", "contact_value": "https://support.mamaearth.in/support/home",
+         "department": "customer_support", "description": "Official customer support portal (the website's "
+         "Contact link).", "source_url": "https://mamaearth.in/", "source_kind": "official_website"},
+        {"contact_type": "instagram", "contact_value": "https://www.instagram.com/mamaearth.in/",
+         "department": "unknown", "description": "Official Instagram profile linked from the website.",
+         "source_url": "https://mamaearth.in/", "source_kind": "official_website"},
+        {"contact_type": "linkedin", "contact_value": "https://www.linkedin.com/company/mama-earth-in/",
+         "department": "unknown", "description": "Official LinkedIn company page linked from the website.",
+         "source_url": "https://mamaearth.in/", "source_kind": "official_website"},
+    ],
+    "boAt": [
+        {"contact_type": "other_url", "contact_value": "https://support.boat-lifestyle.com/",
+         "department": "customer_support", "description": "Official customer support portal linked from the "
+         "website.", "source_url": "https://www.boat-lifestyle.com/", "source_kind": "official_website"},
+        {"contact_type": "instagram", "contact_value": "https://www.instagram.com/boat.nirvana/",
+         "department": "unknown", "description": "Instagram profile linked from the official website.",
+         "source_url": "https://www.boat-lifestyle.com/", "source_kind": "official_website"},
+        {"contact_type": "linkedin", "contact_value": "https://www.linkedin.com/company/boat-lifestyle/",
+         "department": "unknown", "description": "LinkedIn company page linked from the official website.",
+         "source_url": "https://www.boat-lifestyle.com/", "source_kind": "official_website"},
+    ],
+}

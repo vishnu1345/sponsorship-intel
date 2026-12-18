@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     search_rate_limit_window_seconds: int = Field(default=60, gt=0)
     leads_rate_limit_max: int = Field(default=120, ge=0)  # per creator per window (lead reads + feedback); 0 disables
     leads_rate_limit_window_seconds: int = Field(default=60, gt=0)
+    contacts_rate_limit_max: int = Field(default=30, ge=0)  # brand-contact reads per creator per window; 0 disables
+    contacts_rate_limit_window_seconds: int = Field(default=60, gt=0)
+    contact_freshness_days: int = Field(default=90, ge=1, le=3650)  # source_verified older than this -> stale
     search_candidate_pool: int = Field(default=50, ge=5, le=200)
     search_rrf_k: int = Field(default=60, ge=1, le=1000)
     search_hnsw_ef_search: int = Field(default=64, ge=10, le=1000)

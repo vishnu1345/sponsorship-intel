@@ -1196,3 +1196,142 @@ class MatchingRun(Base):
     embeddings_generated: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     error_summary: Mapped[str | None] = mapped_column(Text)
+
+
+# ---------------------------------------------------------------------------------------------------- Phase 10
+# Shared brand contact registry (platform data, no creator ownership) and the tenant-owned creator CRM.
+# Vocabularies live in app/contacts/config.py and app/crm.py (single source of truth); the CHECKs mirror them.
+CONTACT_TYPES = ("email", "contact_form", "partnership_page", "instagram", "linkedin", "other_url")
+CONTACT_DEPARTMENTS = ("influencer_partnerships", "brand_partnerships", "marketing", "public_relations",
+                       "business_development", "general_inquiries", "customer_support", "unknown")
+CONTACT_SOURCE_KINDS = ("official_website", "official_partnership_page", "public_professional_profile",
+                        "other_public_source")
+CONTACT_DISCOVERY_METHODS = ("manual", "seed")
+CONTACT_VERIFICATION_STATUSES = ("unverified", "source_verified", "stale", "invalid")
+CRM_STAGES = ("new", "researching", "contacted", "awaiting_reply", "interested", "not_interested", "closed")
+
+
+class BrandContact(TimestampMixin, Base):
+    """A PUBLIC business contact channel of a brand, with provenance. `source_verified` means the contact was
+    observed at `source_url` on `last_verified_at`; it says nothing about deliverability, current employment,
+    availability, sponsorship interest or permission to send unsolicited messages."""
+
+    __tablename__ = "brand_contacts"
+    __table_args__ = (
+        UniqueConstraint("brand_id", "contact_type", "normalized_value", name="uq_brand_contacts_brand_channel"),
+        CheckConstraint(_in_list("contact_type", CONTACT_TYPES), name="ck_brand_contacts_type"),
+        CheckConstraint(_in_list("department", CONTACT_DEPARTMENTS), name="ck_brand_contacts_department"),
+        CheckConstraint("source_kind IS NULL OR " + _in_list("source_kind", CONTACT_SOURCE_KINDS),
+                        name="ck_brand_contacts_source_kind"),
+        CheckConstraint(_in_list("discovery_method", CONTACT_DISCOVERY_METHODS), name="ck_brand_contacts_discovery"),
+        CheckConstraint(_in_list("verification_status", CONTACT_VERIFICATION_STATUSES),
+                        name="ck_brand_contacts_verification"),
+        CheckConstraint("verification_status <> 'source_verified' OR (source_url IS NOT NULL "
+                        "AND last_verified_at IS NOT NULL)", name="ck_brand_contacts_verified_provenance"),
+        CheckConstraint("char_length(contact_value) BETWEEN 3 AND 2048", name="ck_brand_contacts_value_length"),
+        CheckConstraint("contact_name IS NULL OR char_length(contact_name) BETWEEN 1 AND 200",
+                        name="ck_brand_contacts_name_length"),
+        CheckConstraint("job_title IS NULL OR char_length(job_title) BETWEEN 1 AND 200",
+                        name="ck_brand_contacts_title_length"),
+        CheckConstraint("description IS NULL OR char_length(description) <= 1000",
+                        name="ck_brand_contacts_description_length"),
+        CheckConstraint("admin_notes IS NULL OR char_length(admin_notes) <= 2000", name="ck_brand_contacts_notes_length"),
+        Index("ix_brand_contacts_brand_active", "brand_id", "is_active"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    brand_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("brands.id", ondelete="CASCADE"),
+                                                nullable=False)
+    contact_type: Mapped[str] = mapped_column(Text, nullable=False)
+    contact_value: Mapped[str] = mapped_column(Text, nullable=False)
+    normalized_value: Mapped[str] = mapped_column(Text, nullable=False)
+    department: Mapped[str] = mapped_column(Text, nullable=False, server_default="unknown")
+    contact_name: Mapped[str | None] = mapped_column(Text)
+    job_title: Mapped[str | None] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text)
+    source_url: Mapped[str | None] = mapped_column(Text)
+    source_kind: Mapped[str | None] = mapped_column(Text)
+    discovery_method: Mapped[str] = mapped_column(Text, nullable=False, server_default="manual")
+    verification_status: Mapped[str] = mapped_column(Text, nullable=False, server_default="unverified")
+    last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    admin_notes: Mapped[str | None] = mapped_column(Text)  # internal; never returned to creators
+
+
+class CreatorBrandRelationship(TimestampMixin, Base):
+    """Tenant-owned CRM relationship of one creator with one brand (shared by all of the creator's leads for that
+    brand: leads join on (creator_id, brand_id)). Created lazily; never touched by the matching worker."""
+
+    __tablename__ = "creator_brand_relationships"
+    __table_args__ = (
+        UniqueConstraint("creator_id", "brand_id", name="uq_creator_brand_relationships_pair"),
+        UniqueConstraint("id", "creator_id", name="uq_creator_brand_relationships_id_creator"),
+        CheckConstraint(_in_list("crm_stage", CRM_STAGES), name="ck_creator_brand_relationships_stage"),
+        CheckConstraint("last_contacted_at IS NULL OR (first_contacted_at IS NOT NULL "
+                        "AND last_contacted_at >= first_contacted_at)", name="ck_creator_brand_relationships_contacts"),
+        CheckConstraint("contact_source IS NULL OR contact_source = 'creator_reported'",
+                        name="ck_creator_brand_relationships_contact_source"),
+        CheckConstraint("(first_contacted_at IS NULL) = (contact_source IS NULL)",
+                        name="ck_creator_brand_relationships_contact_source_set"),
+        Index("ix_creator_brand_relationships_creator_stage", "creator_id", "crm_stage"),
+        Index("ix_creator_brand_relationships_brand_id", "brand_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    creator_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("creator_profiles.id", ondelete="CASCADE"), nullable=False)
+    brand_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("brands.id", ondelete="RESTRICT"),
+                                                nullable=False)
+    crm_stage: Mapped[str] = mapped_column(Text, nullable=False, server_default="new")
+    first_contacted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_contacted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    contact_source: Mapped[str | None] = mapped_column(Text)  # creator_reported (the platform sends nothing)
+
+
+class CrmStatusHistory(Base):
+    __tablename__ = "crm_status_history"
+    __table_args__ = (
+        ForeignKeyConstraint(["relationship_id", "creator_id"],
+                             ["creator_brand_relationships.id", "creator_brand_relationships.creator_id"],
+                             ondelete="CASCADE", name="fk_crm_status_history_relationship"),
+        CheckConstraint("previous_stage IS NULL OR " + _in_list("previous_stage", CRM_STAGES),
+                        name="ck_crm_status_history_previous"),
+        CheckConstraint(_in_list("new_stage", CRM_STAGES), name="ck_crm_status_history_new"),
+        CheckConstraint("previous_stage IS DISTINCT FROM new_stage", name="ck_crm_status_history_changed"),
+        CheckConstraint("actor IN ('creator')", name="ck_crm_status_history_actor"),
+        CheckConstraint("change_source IN ('manual')", name="ck_crm_status_history_source"),
+        CheckConstraint("reason IS NULL OR char_length(reason) <= 500", name="ck_crm_status_history_reason"),
+        Index("ix_crm_status_history_relationship", "relationship_id", "created_at"),
+        Index("ix_crm_status_history_creator", "creator_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    relationship_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    creator_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    lead_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("leads.id", ondelete="SET NULL"))
+    previous_stage: Mapped[str | None] = mapped_column(Text)
+    new_stage: Mapped[str] = mapped_column(Text, nullable=False)
+    actor: Mapped[str] = mapped_column(Text, nullable=False, server_default="creator")
+    change_source: Mapped[str] = mapped_column(Text, nullable=False, server_default="manual")
+    reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class CreatorBrandNote(TimestampMixin, Base):
+    """Private research note of a creator about a brand. Never used in search, embeddings, agents or LLM calls."""
+
+    __tablename__ = "creator_brand_notes"
+    __table_args__ = (
+        ForeignKeyConstraint(["relationship_id", "creator_id"],
+                             ["creator_brand_relationships.id", "creator_brand_relationships.creator_id"],
+                             ondelete="CASCADE", name="fk_creator_brand_notes_relationship"),
+        CheckConstraint("char_length(content) BETWEEN 1 AND 5000", name="ck_creator_brand_notes_length"),
+        Index("ix_creator_brand_notes_relationship", "relationship_id", "created_at"),
+        Index("ix_creator_brand_notes_creator", "creator_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    relationship_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    creator_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    lead_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("leads.id", ondelete="SET NULL"))
+    content: Mapped[str] = mapped_column(Text, nullable=False)

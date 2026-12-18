@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  CRM_STAGES,
+  DEFAULT_FILTERS,
+  KIND_INFO,
+  conciseReason,
+  contactHref,
+  formatScore,
+  leadsQuery,
+  pageCount,
+  referenceDateText,
+  safeExternalUrl,
+  signalLabel,
+  stageLabel,
+} from "@/lib/leads";
+
+describe("score display", () => {
+  it("shows the backend score with one decimal and never as a percentage", () => {
+    expect(formatScore(93.7)).toBe("93.7");
+    expect(formatScore(64.3249)).toBe("64.3");
+    expect(formatScore(70)).toBe("70.0");
+    expect(formatScore(null)).toBe("—");
+    expect(formatScore(Number.NaN)).toBe("—");
+    expect(formatScore(55)).not.toContain("%");
+  });
+});
+
+describe("dates", () => {
+  it("distinguishes a known event date from fallback dates", () => {
+    expect(referenceDateText({ reference_date: "2026-12-10T00:00:00+00:00", date_kind: "event_date", age_days: 0, upcoming: false }).known).toBe(true);
+    const pub = referenceDateText({ reference_date: "2026-12-10T00:00:00+00:00", date_kind: "first_published", age_days: 2, upcoming: false });
+    expect(pub.known).toBe(false);
+    expect(pub.text).toMatch(/First published .* \(no event date known\)/);
+    expect(referenceDateText({ reference_date: "2026-12-10", date_kind: "first_observed", age_days: 2, upcoming: false }).text)
+      .toMatch(/First observed/);
+    expect(referenceDateText({ reference_date: "2026-12-30", date_kind: "event_date", age_days: 0, upcoming: true }).text).toMatch(/upcoming/);
+    expect(referenceDateText({ reference_date: null, date_kind: null, age_days: null, upcoming: null }).text).toBe("Date unknown");
+  });
+});
+
+describe("safe external URLs", () => {
+  it("allows only http(s)", () => {
+    expect(safeExternalUrl("https://brand.example.com/x")).toBe("https://brand.example.com/x");
+    expect(safeExternalUrl("http://brand.example.com")).toBe("http://brand.example.com/");
+    expect(safeExternalUrl("javascript:alert(1)")).toBeNull();
+    expect(safeExternalUrl("data:text/html,<b>x</b>")).toBeNull();
+    expect(safeExternalUrl("not a url")).toBeNull();
+    expect(safeExternalUrl(null)).toBeNull();
+  });
+  it("never turns an email into a link (copy only)", () => {
+    expect(contactHref({ contact_type: "email", contact_value: "a@brand.example.com" })).toBeNull();
+    expect(contactHref({ contact_type: "contact_form", contact_value: "https://brand.example.com/contact" }))
+      .toBe("https://brand.example.com/contact");
+    expect(contactHref({ contact_type: "other_url", contact_value: "javascript:alert(1)" })).toBeNull();
+  });
+});
+
+describe("lead list query", () => {
+  it("builds bounded query strings from filters", () => {
+    expect(leadsQuery(DEFAULT_FILTERS)).toBe("/creators/me/leads?page=1&page_size=10&status=open&sort=score");
+    const q = leadsQuery({ page: 0, status: "all", signal_type: "product_launch", crm_stage: "contacted", sort: "recent" });
+    expect(q).toContain("page=1");
+    expect(q).toContain("signal_type=product_launch");
+    expect(q).toContain("crm_stage=contacted");
+    expect(q).toContain("sort=recent");
+    expect(q).not.toContain("creator_id");
+  });
+  it("counts pages", () => {
+    expect(pageCount(0)).toBe(1);
+    expect(pageCount(10)).toBe(1);
+    expect(pageCount(11)).toBe(2);
+  });
+});
+
+describe("vocabularies", () => {
+  it("has the seven documented CRM stages in order", () => {
+    expect(CRM_STAGES.map((s) => s.value)).toEqual(
+      ["new", "researching", "contacted", "awaiting_reply", "interested", "not_interested", "closed"]);
+    expect(stageLabel("awaiting_reply")).toBe("Awaiting reply");
+  });
+  it("labels signals and the three opportunity kinds", () => {
+    expect(signalLabel("public_creator_recruitment")).toBe("Public creator recruitment");
+    expect(signalLabel("unknown_thing")).toBe("unknown thing");
+    expect(signalLabel(null)).toBe("Unclassified");
+    expect(Object.keys(KIND_INFO).sort()).toEqual(["brand_intelligence", "explicit_collaboration", "potential"]);
+    expect(KIND_INFO.potential.description).toMatch(/inferred, not confirmed/);
+  });
+  it("picks a non-caveat reason for cards", () => {
+    expect(conciseReason([{ kind: "caveat", text: "c" }, { kind: "observed_fact", text: "f" },
+      { kind: "inferred_relevance", text: "r" }])).toBe("r");
+    expect(conciseReason([{ kind: "caveat", text: "c" }])).toBeNull();
+  });
+});

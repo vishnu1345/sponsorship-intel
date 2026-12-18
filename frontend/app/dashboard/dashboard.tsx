@@ -7,6 +7,8 @@ import InstagramConnectPlaceholder from "@/components/instagram-connect-placehol
 import { ApiError, apiFetch, type Category, type Note, type Profile } from "@/lib/api";
 import { useSession } from "@/lib/use-session";
 
+import Opportunities from "./opportunities";
+
 export default function Dashboard() {
   const router = useRouter();
   const { state } = useSession("onboarded");
@@ -48,6 +50,8 @@ export default function Dashboard() {
       cancelled = true;
     };
   }, [user, handleError]);
+
+  const onUnauthorized = useCallback(() => router.replace("/login"), [router]);
 
   async function addNote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -100,6 +104,8 @@ export default function Dashboard() {
       </header>
 
       {error && <p role="alert" className="form-error">{error}</p>}
+
+      <Opportunities onUnauthorized={onUnauthorized} />
 
       <section className="profile-card" aria-labelledby="profile-heading">
         <h2 id="profile-heading" data-testid="profile-display-name">{profile.display_name}</h2>

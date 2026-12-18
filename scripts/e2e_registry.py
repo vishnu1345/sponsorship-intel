@@ -149,6 +149,19 @@ def main() -> None:
     check("anonymous GET /search -> 401", s == 401, d)
     s, d, _ = request(FRONTEND_PORT, "GET", "/api/niches", cookies=cookies)
     check("creator GET /niches lists the seeded taxonomy", s == 200 and len(d["items"]) >= 28, d)
+    # Phase 10: brand contacts (seeded real contacts, verified sources). Admin reads directly from the backend;
+    # creators may only read contacts of brands in their own leads (this creator has none) -> 404.
+    s, d, _ = request(FRONTEND_PORT, "GET", "/api/search?q=Mamaearth&mode=keyword&type=brands", cookies=cookies)
+    mama = d["brands"][0]["id"]
+    s, d, _ = admin("GET", f"/brands/{mama}/contacts")
+    check("admin GET /brands/{id}/contacts lists seeded, source-verified contacts",
+          s == 200 and len(d["items"]) >= 1 and all(c["source_url"] and c["verification_status"] == "source_verified"
+                                                    for c in d["items"]), d)
+    s, d, _ = request(FRONTEND_PORT, "GET", f"/api/brands/{mama}/contacts", cookies=cookies)
+    check("creator GET contacts of a brand outside their leads -> 404 (anti-harvesting)", s == 404, d)
+    s, d, _ = request(FRONTEND_PORT, "POST", f"/api/brands/{mama}/contacts", cookies=cookies,
+                      headers={"X-Admin-API-Key": "x" * 40}, body={})
+    check("admin contact write through the web proxy -> 403", s == 403, d)
     print("All registry end-to-end checks passed.")
 
 

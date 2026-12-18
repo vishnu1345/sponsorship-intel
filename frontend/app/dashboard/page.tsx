@@ -6,7 +6,7 @@ export const metadata: Metadata = { title: "Dashboard · Sponsorship Intel" };
 
 export default function DashboardPage() {
   return (
-    <main className="auth-page">
+    <main className="dash-page">
       <h1>Dashboard</h1>
       <Dashboard />
     </main>
