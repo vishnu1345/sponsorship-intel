@@ -78,6 +78,7 @@ test("signup, login, onboarding, dashboard, refresh and re-login", async ({ page
   await expect(page).toHaveURL(/\/dashboard$/);
   const expectProfile = async () => {
     await expect(page.getByTestId("user-email")).toHaveText(email);
+    await page.goto("/dashboard/settings");
     await expect(page.getByTestId("profile-display-name")).toHaveText("E2E Creator");
     await expect(page.getByTestId("profile-categories")).toHaveText("Technology, Health & Wellness");
     await expect(page.getByTestId("profile-ig-handle")).toHaveText("@e2e.creator_");
@@ -95,7 +96,8 @@ test("signup, login, onboarding, dashboard, refresh and re-login", async ({ page
   await expect(page).toHaveURL(/\/dashboard$/);
 
   // Logout, then login again goes straight to the dashboard with the same profile
-  await page.getByRole("button", { name: "Log out" }).click();
+  await page.getByRole("button", { name: new RegExp(email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) }).click();
+  await page.getByRole("menuitem", { name: "Log out" }).click();
   await expect(page).toHaveURL(/\/login$/);
   await page.goto("/dashboard");
   await expect(page).toHaveURL(/\/login$/);

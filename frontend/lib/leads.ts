@@ -42,6 +42,7 @@ export type LeadSummary = {
   sponsorship_note: string;
   reasons: Explanation[];
   status: LeadStatus;
+  read: boolean;
   relevance_feedback: "relevant" | "not_relevant" | "unsure" | null;
   notification_eligible: boolean;
   first_matched_at: string;
@@ -238,10 +239,12 @@ export type LeadFilters = {
   status: "open" | "all" | LeadStatus;
   signal_type: string;
   crm_stage: "" | CrmStage;
-  sort: "score" | "recent";
+  sort: "score" | "recent" | "freshness" | "intent";
+  q: string;
+  unread: boolean;
 };
 
-export const DEFAULT_FILTERS: LeadFilters = { page: 1, status: "open", signal_type: "", crm_stage: "", sort: "score" };
+export const DEFAULT_FILTERS: LeadFilters = { page: 1, status: "open", signal_type: "", crm_stage: "", sort: "score", q: "", unread: false };
 export const PAGE_SIZE = 10;
 
 export function leadsQuery(f: LeadFilters): string {
@@ -249,6 +252,8 @@ export function leadsQuery(f: LeadFilters): string {
     sort: f.sort });
   if (f.signal_type) p.set("signal_type", f.signal_type);
   if (f.crm_stage) p.set("crm_stage", f.crm_stage);
+  if (f.q.trim()) p.set("q", f.q.trim());
+  if (f.unread) p.set("unread", "true");
   return `/creators/me/leads?${p.toString()}`;
 }
 

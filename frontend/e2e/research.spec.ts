@@ -30,6 +30,9 @@ let leadUrl = "";
 test("creator explores, researches and records CRM progress", async ({ page }) => {
   // 1-2. login, dashboard, opportunities
   await login(page, creatorA);
+  await expect(visible(page, '[data-testid="metric-new_this_week"]')).toBeVisible(); // overview first
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Opportunities" }).click();
+  await expect(page).toHaveURL(/\/dashboard\/opportunities$/);
   const cards = visible(page, '[data-testid="opportunity-card"]');
   await expect(cards.first()).toBeVisible();
   expect(await cards.count()).toBeGreaterThanOrEqual(3);
@@ -104,7 +107,7 @@ test("creator explores, researches and records CRM progress", async ({ page }) =
   await expect(visible(page, '[data-testid="crm-notes"]')).toContainText("ask about serum launch timeline");
 
   // 12. the brand's other opportunity shows the same stage and notes
-  await page.goto("/dashboard");
+  await page.goto("/dashboard/opportunities");
   const other = visible(page, '[data-testid="opportunity-card"]').filter({ hasText: "launches vitamin C sunscreen" });
   await expect(other).toContainText("CRM: Contacted");
   await other.getByRole("link", { name: /View details/ }).click();
@@ -112,7 +115,7 @@ test("creator explores, researches and records CRM progress", async ({ page }) =
   await expect(visible(page, '[data-testid="crm-notes"]')).toContainText("ask about serum launch timeline");
 
   // Lumina has no contacts: honest empty state, no fake discovery button
-  await page.goto("/dashboard");
+  await page.goto("/dashboard/opportunities");
   await visible(page, '[data-testid="opportunity-card"]').filter({ hasText: "Lumina" })
     .getByRole("link", { name: /View details/ }).click();
   await expect(visible(page, '[data-testid="contacts-empty"]')).toBeVisible();
@@ -133,7 +136,7 @@ test("another creator cannot see the first creator's opportunity or CRM data", a
   await page.goto(leadUrl);
   await expect(page.getByRole("heading", { name: "Opportunity not found" })).toBeVisible();
   await expect(page.locator("body")).not.toContainText("ask about serum launch timeline");
-  await page.goto("/dashboard");
+  await page.goto("/dashboard/opportunities");
   const own = visible(page, '[data-testid="opportunity-card"]');
   await expect(own).toHaveCount(1);
   await expect(own.first()).toContainText("Voltix Audio");

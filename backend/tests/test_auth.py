@@ -24,7 +24,7 @@ def test_signup_success_returns_201_and_safe_body(client):
     resp = signup(client, "  Alice@Example.COM ")
     assert resp.status_code == 201
     body = resp.json()
-    assert set(body) == {"id", "email", "onboarding_completed"}
+    assert set(body) == {"id", "email", "onboarding_completed", "is_admin"}
     assert body["email"] == "alice@example.com"
     assert body["onboarding_completed"] is False
     uuid.UUID(body["id"])
@@ -88,7 +88,7 @@ def test_login_success_sets_hardened_cookies(client):
     signup(client, "carol@example.com")
     resp = login(client, "CAROL@example.com")
     assert resp.status_code == 200
-    assert set(resp.json()) == {"id", "email", "onboarding_completed"}
+    assert set(resp.json()) == {"id", "email", "onboarding_completed", "is_admin"}
     assert resp.headers["cache-control"] == "no-store"
 
     cookies = {c.split("=", 1)[0]: c for c in _set_cookie_headers(resp)}
@@ -155,7 +155,7 @@ def test_users_me_with_cookie(client):
     user = register_and_login(client, "erin@example.com")
     resp = client.get("/users/me")
     assert resp.status_code == 200
-    assert resp.json() == {"id": user["id"], "email": "erin@example.com", "onboarding_completed": False}
+    assert resp.json() == {"id": user["id"], "email": "erin@example.com", "onboarding_completed": False, "is_admin": False}
 
 
 def test_users_me_with_bearer_header(make_client):

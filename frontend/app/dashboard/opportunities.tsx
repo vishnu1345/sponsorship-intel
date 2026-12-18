@@ -1,9 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
+import { BrandLogo, EmptyState, ErrorState, PageHeader, Pager, Skeleton } from "@/components/ui";
 import { ApiError, apiFetch } from "@/lib/api";
+import { useApp } from "@/lib/app-context";
 import {
   CRM_STAGES,
   DEFAULT_FILTERS,
@@ -15,17 +18,17 @@ import {
   leadsQuery,
   pageCount,
   referenceDateText,
-  safeExternalUrl,
   signalLabel,
   type LeadFilters,
   type LeadPage,
   type LeadSummary,
 } from "@/lib/leads";
 
-type Props = { onUnauthorized: () => void };
-
-export default function Opportunities({ onUnauthorized }: Props) {
-  const [filters, setFilters] = useState<LeadFilters>(DEFAULT_FILTERS);
+export default function Opportunities() {
+  const { onUnauthorized } = useApp();
+  const params = useSearchParams();
+  const [filters, setFilters] = useState<LeadFilters>({ ...DEFAULT_FILTERS, unread: params.get("unread") === "1" });
+  const [searchText, setSearchText] = useState("");
   const [result, setResult] = useState<{ key: string; data: LeadPage | null; error: string | null } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -50,6 +53,26 @@ export default function Opportunities({ onUnauthorized }: Props) {
   const error = loading ? null : result?.error ?? null;
 
   const update = (patch: Partial<LeadFilters>) => setFilters((f) => ({ ...f, page: 1, ...patch }));
+  const setRead = useCallback(async (lead: LeadSummary, read: boolean) => {
+    setActionError(null);
+    try {
+      await apiFetch(`/creators/me/leads/${lead.id}/${read ? "read" : "unread"}`, { method: "POST" });
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) onUnauthorized();
+      else setActionError(err instanceof Error ? err.message : "Could not update the opportunity.");
+    }
+  }, [onUnauthorized]);
+  const markAllRead = useCallback(async () => {
+    setActionError(null);
+    try {
+      await apiFetch("/creators/me/leads/read-all", { method: "POST" });
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) onUnauthorized();
+      else setActionError(err instanceof Error ? err.message : "Could not mark opportunities as read.");
+    }
+  }, [onUnauthorized]);
 
   const feedback = useCallback(
     async (lead: LeadSummary, action: "save" | "unsave" | "dismiss" | "restore") => {
@@ -66,18 +89,23 @@ export default function Opportunities({ onUnauthorized }: Props) {
   );
 
   const pages = data ? pageCount(data.total) : 1;
+  const filtered = filters.status !== "open" || !!filters.signal_type || !!filters.crm_stage || !!filters.q.trim() || filters.unread;
 
   return (
     <section aria-labelledby="opps-heading" className="opps">
-      <div className="opps-head">
-        <h2 id="opps-heading">Opportunities</h2>
-        <p className="hint">
-          Brand events ranked for your profile. The score (0–100) is an experimental ranking indicator, not a
-          probability of getting a sponsorship.
-        </p>
-      </div>
+      <PageHeader
+        title="Opportunities"
+        subtitle="Brand events ranked for your profile. The score (0–100) is an experimental ranking indicator, not a probability of getting a sponsorship."
+        actions={<button type="button" className="secondary" onClick={markAllRead}>Mark all as read</button>}
+      />
+      <h2 id="opps-heading" className="visually-hidden">Opportunity list</h2>
 
-      <form className="filters" onSubmit={(e) => e.preventDefault()} aria-label="Filter opportunities">
+      <form className="filters" onSubmit={(e) => { e.preventDefault(); update({ q: searchText }); }} role="search" aria-label="Search and filter opportunities">
+        <label className="grow">
+          Search
+          <input type="search" value={searchText} onChange={(e) => setSearchText(e.target.value)} maxLength={100}
+                 placeholder="Brand or event" />
+        </label>
         <label>
           Show
           <select value={filters.status} onChange={(e) => update({ status: e.target.value as LeadFilters["status"] })}>
@@ -109,27 +137,33 @@ export default function Opportunities({ onUnauthorized }: Props) {
           <select value={filters.sort} onChange={(e) => update({ sort: e.target.value as LeadFilters["sort"] })}>
             <option value="score">Ranking score</option>
             <option value="recent">Most recent</option>
+            <option value="freshness">Freshness</option>
+            <option value="intent">Sponsorship intent</option>
           </select>
         </label>
+        <label className="check inline-check">
+          <input type="checkbox" checked={filters.unread} onChange={(e) => update({ unread: e.target.checked })} />
+          Unread only
+        </label>
+        <button type="submit" className="secondary">Search</button>
+        {filtered ? (
+          <button type="button" className="secondary" onClick={() => { setSearchText(""); setFilters(DEFAULT_FILTERS); }}>Clear filters</button>
+        ) : null}
       </form>
 
       {actionError && <p role="alert" className="form-error">{actionError}</p>}
 
       {loading && !data ? (
-        <p aria-live="polite">Loading opportunities…</p>
+        <Skeleton lines={8} label="Loading opportunities" />
       ) : error ? (
-        <div role="alert" className="form-error">
-          <p>{error}</p>
-          <button type="button" className="secondary" onClick={() => setReloadKey((k) => k + 1)}>Try again</button>
-        </div>
+        <ErrorState message={error} onRetry={() => setReloadKey((k) => k + 1)} />
       ) : data && data.items.length === 0 ? (
-        <div className="empty-state" data-testid="opps-empty">
-          <p><strong>No opportunities to show.</strong></p>
-          <p className="hint">
-            {filters === DEFAULT_FILTERS || (filters.status === "open" && !filters.signal_type && !filters.crm_stage)
+        <div data-testid="opps-empty">
+          <EmptyState title="No opportunities to show">
+            {!filtered
               ? "Recommendations appear here after reviewed brand events match your profile. Matching runs daily."
               : "Nothing matches these filters. Try widening them."}
-          </p>
+          </EmptyState>
         </div>
       ) : data ? (
         <>
@@ -137,44 +171,30 @@ export default function Opportunities({ onUnauthorized }: Props) {
             {data.total} {data.total === 1 ? "opportunity" : "opportunities"}{loading ? " · updating…" : ""}
           </p>
           <ul className="opp-list">
-            {data.items.map((lead) => <OpportunityCard key={lead.id} lead={lead} onFeedback={feedback} />)}
+            {data.items.map((lead) => <OpportunityCard key={lead.id} lead={lead} onFeedback={feedback} onRead={setRead} />)}
           </ul>
-          {pages > 1 && (
-            <nav className="pager" aria-label="Opportunity pages">
-              <button type="button" className="secondary" disabled={filters.page <= 1}
-                onClick={() => setFilters((f) => ({ ...f, page: f.page - 1 }))}>Previous</button>
-              <span>Page {filters.page} of {pages}</span>
-              <button type="button" className="secondary" disabled={filters.page >= pages}
-                onClick={() => setFilters((f) => ({ ...f, page: f.page + 1 }))}>Next</button>
-            </nav>
-          )}
+          <Pager page={filters.page} pages={pages} label="Opportunity pages" onPage={(p) => setFilters((f) => ({ ...f, page: p }))} />
         </>
       ) : null}
     </section>
   );
 }
 
-function BrandLogo({ name, url }: { name: string; url: string | null }) {
-  const safe = safeExternalUrl(url);
-  if (!safe) return <span className="logo-fallback" aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>;
-  // eslint-disable-next-line @next/next/no-img-element -- external registry logo; no image optimizer configured
-  return <img className="brand-logo" src={safe} alt="" referrerPolicy="no-referrer" loading="lazy" />;
-}
-
-function OpportunityCard({ lead, onFeedback }: {
+function OpportunityCard({ lead, onFeedback, onRead }: {
   lead: LeadSummary;
   onFeedback: (lead: LeadSummary, action: "save" | "unsave" | "dismiss" | "restore") => void;
+  onRead: (lead: LeadSummary, read: boolean) => void;
 }) {
   const kind = KIND_INFO[lead.opportunity_kind];
   const date = referenceDateText(lead.freshness);
   const reason = conciseReason(lead.reasons);
   return (
-    <li className={`opp-card kind-${lead.opportunity_kind}`} data-testid="opportunity-card">
+    <li className={`opp-card kind-${lead.opportunity_kind}${lead.read ? "" : " unread"}`} data-testid="opportunity-card">
       <div className="opp-top">
         <BrandLogo name={lead.brand.name} url={lead.brand.logo_url} />
         <div className="opp-title">
           <p className="opp-brand">{lead.brand.name}</p>
-          <h3>{lead.event.title}</h3>
+          <h3>{!lead.read ? <span className="dot" role="img" aria-label="Unread" /> : null} {lead.event.title}</h3>
         </div>
         <div className="opp-score" title={lead.score_note}>
           <span className="score-value">{formatScore(lead.score)}</span>
@@ -207,6 +227,7 @@ function OpportunityCard({ lead, onFeedback }: {
         ) : (
           <button type="button" className="secondary" onClick={() => onFeedback(lead, "dismiss")}>Dismiss</button>
         )}
+        <button type="button" className="secondary" onClick={() => onRead(lead, !lead.read)}>{lead.read ? "Mark unread" : "Mark read"}</button>
       </div>
     </li>
   );

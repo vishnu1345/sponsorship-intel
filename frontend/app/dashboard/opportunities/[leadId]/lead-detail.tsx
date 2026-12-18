@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, apiFetch } from "@/lib/api";
 import {
@@ -15,7 +15,8 @@ import {
   signalLabel,
   type LeadDetail,
 } from "@/lib/leads";
-import { useSession } from "@/lib/use-session";
+import { BrandLogo, ErrorState, Skeleton } from "@/components/ui";
+import { useApp } from "@/lib/app-context";
 
 import ContactsSection from "./contacts";
 import CrmSection from "./crm";
@@ -25,16 +26,13 @@ import PitchSection from "./pitch";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default function LeadDetailView() {
-  const router = useRouter();
+  const { onUnauthorized } = useApp();
   const params = useParams<{ leadId: string }>();
   const leadId = params?.leadId ?? "";
-  const { state } = useSession("onboarded");
-  const ready = state.status === "ready";
+  const markedRead = useRef<string | null>(null);
   const [lead, setLead] = useState<LeadDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
-
-  const onUnauthorized = useCallback(() => router.replace("/login"), [router]);
 
   const load = useCallback(() => {
     if (!UUID.test(leadId)) return Promise.resolve();
@@ -51,26 +49,30 @@ export default function LeadDetailView() {
   }, [leadId, onUnauthorized]);
 
   useEffect(() => {
-    if (ready) void load();
-  }, [ready, load]);
+    void load();
+  }, [load]);
 
-  const back = <p><Link href="/dashboard" className="back-link">← Back to opportunities</Link></p>;
-  if (state.status === "error") return <p role="alert" className="form-error">{state.message}</p>;
+  // Opening the detail page is what marks an opportunity read (a plain GET never does). Best effort, once per lead.
+  useEffect(() => {
+    if (!lead || lead.read || markedRead.current === lead.id) return;
+    markedRead.current = lead.id;
+    apiFetch(`/creators/me/leads/${lead.id}/read`, { method: "POST" }).catch(() => { markedRead.current = null; });
+  }, [lead]);
+
+  const back = <p><Link href="/dashboard/opportunities" className="back-link">← Back to opportunities</Link></p>;
   if (notFound || !UUID.test(leadId)) return <>{back}<h1>Opportunity not found</h1><p>It may not exist or may not be yours.</p></>;
-  if (error) return <>{back}<p role="alert" className="form-error">{error}</p></>;
-  if (!lead) return <p aria-live="polite">Loading opportunity…</p>;
+  if (error) return <>{back}<ErrorState message={error} onRetry={() => { setError(null); void load(); }} /></>;
+  if (!lead) return <>{back}<Skeleton lines={8} label="Loading opportunity" /></>;
 
   const kind = KIND_INFO[lead.opportunity_kind];
   const website = safeExternalUrl(lead.brand.website);
-  const logo = safeExternalUrl(lead.brand.logo_url);
   const date = referenceDateText(lead.freshness);
 
   return (
     <article className="lead-detail" data-testid="lead-detail">
       {back}
       <header className="detail-header">
-        {/* eslint-disable-next-line @next/next/no-img-element -- external registry logo */}
-        {logo ? <img className="brand-logo lg" src={logo} alt="" referrerPolicy="no-referrer" /> : null}
+        <BrandLogo name={lead.brand.name} url={lead.brand.logo_url} large />
         <div>
           <p className="opp-brand">{lead.brand.name}</p>
           <h1>{lead.event.title}</h1>
@@ -81,6 +83,11 @@ export default function LeadDetailView() {
           </p>
         </div>
       </header>
+
+      <p className="notice" role="note">
+        <strong>Verified facts</strong> come from the cited evidence below. <strong>Inferred</strong> items (relevance, score, suggestions) are
+        estimates made by the platform and are labelled as such. Nothing here is a promise of sponsorship.
+      </p>
 
       <div className="detail-grid">
         <div className="detail-main">

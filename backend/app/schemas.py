@@ -59,6 +59,8 @@ class UserOut(BaseModel):
     id: uuid.UUID
     email: str
     onboarding_completed: bool
+    # Display only (to show the Admin link). Every /admin route re-checks the database; this is never an authority.
+    is_admin: bool = False
 
 
 NoteContent = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10_000)]

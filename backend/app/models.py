@@ -58,6 +58,9 @@ class User(TimestampMixin, Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     email: Mapped[str] = mapped_column(Text, nullable=False)
     hashed_password: Mapped[str] = mapped_column(Text, nullable=False)
+    # Phase 14: server-controlled. Set ONLY by `python -m app.admin_cli` (never by any API); checked in the database
+    # on every admin request (it is not a JWT claim, so revoking it takes effect immediately).
+    is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )
@@ -1154,6 +1157,8 @@ class Lead(TimestampMixin, Base):
     feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     outcome: Mapped[str | None] = mapped_column(Text)  # Phase 13: current creator-reported outcome (history in lead_feedback)
     outcome_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Phase 14: persistent 'seen' state, independent of CRM stage, feedback, notifications and matching re-scores.
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     first_matched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_scored_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # set ONLY on real delivery
@@ -1583,3 +1588,58 @@ class Pitch(TimestampMixin, Base):
     generated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     grounding: Mapped[dict | None] = mapped_column(JSONB)  # what the draft was based on (no creator contact data)
+
+
+# =============================================================================================
+# Phase 14: administrator audit log and PostgreSQL-backed admin jobs (shared platform data; no tenant ownership).
+# =============================================================================================
+ADMIN_JOB_KINDS = ("crawl", "rescore")
+ADMIN_JOB_STATUSES = ("queued", "running", "succeeded", "failed")
+
+
+class AdminAuditLog(Base):
+    """Append-only record of sensitive administrative actions. `details` holds changed field NAMES and ids, never
+    secrets, passwords, tokens or free-text content."""
+
+    __tablename__ = "admin_audit_log"
+    __table_args__ = (Index("ix_admin_audit_log_created_at", text("created_at DESC")),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL", name="fk_admin_audit_log_actor"))
+    actor_label: Mapped[str] = mapped_column(Text, nullable=False)  # admin email at the time, or "cli"
+    action: Mapped[str] = mapped_column(Text, nullable=False)
+    target_type: Mapped[str] = mapped_column(Text, nullable=False)
+    target_id: Mapped[str | None] = mapped_column(Text)
+    details: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AdminJob(Base):
+    """A manual job (crawl cycle / lead re-scoring) queued by an administrator and executed by the matching worker
+    container's loop (rss-worker for `crawl`, matching-worker for `rescore`). At most ONE queued-or-running job per kind
+    (partial unique index): the concurrency limit and the duplicate-request guard in one constraint."""
+
+    __tablename__ = "admin_jobs"
+    __table_args__ = (
+        CheckConstraint(_in_list("kind", ADMIN_JOB_KINDS), name="ck_admin_jobs_kind"),
+        CheckConstraint(_in_list("status", ADMIN_JOB_STATUSES), name="ck_admin_jobs_status"),
+        CheckConstraint("(status IN ('succeeded', 'failed')) = (finished_at IS NOT NULL)", name="ck_admin_jobs_finished"),
+        Index("uq_admin_jobs_one_active_per_kind", "kind", unique=True,
+              postgresql_where=text("status IN ('queued', 'running')")),
+        Index("ix_admin_jobs_created_at", text("created_at DESC")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="queued")
+    params: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    requested_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL", name="fk_admin_jobs_requested_by"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    claim_token: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    result: Mapped[dict | None] = mapped_column(JSONB)  # counts only
+    error_code: Mapped[str | None] = mapped_column(Text)
+    error_message: Mapped[str | None] = mapped_column(Text)  # sanitized, <= 300 chars

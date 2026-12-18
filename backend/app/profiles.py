@@ -21,7 +21,8 @@ def is_onboarding_completed(db: Session, user_id: uuid.UUID) -> bool:
 
 
 def user_out(db: Session, user: User) -> UserOut:
-    return UserOut(id=user.id, email=user.email, onboarding_completed=is_onboarding_completed(db, user.id))
+    return UserOut(id=user.id, email=user.email, onboarding_completed=is_onboarding_completed(db, user.id),
+                   is_admin=user.is_admin)
 
 
 def profile_out(profile: CreatorProfile, user: User) -> ProfileOut:

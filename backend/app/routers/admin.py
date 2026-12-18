@@ -1,0 +1,195 @@
+"""Administrator console API (Phase 14), session-authenticated. Every route depends on `AdminUser` / `AdminWrite`
+(server-checked `users.is_admin`; writes also need a trusted Origin and CSRF token), so protection never relies on the
+frontend. Brand/source writes REUSE the Phase 4 handlers (same validation, conflict and provenance rules); the shared
+X-Admin-API-Key routes remain for scripts and are not used by the browser.
+
+    GET  /admin/overview                        counts + active jobs
+    GET  /admin/brands, GET /admin/brands/{id}  search (q), include_inactive, pagination
+    POST /admin/brands, PATCH /admin/brands/{id}
+    GET  /admin/sources, GET /admin/sources/{id}   search, filters, latest crawl status
+    POST /admin/sources, PATCH /admin/sources/{id}
+    POST /admin/jobs {kind: crawl|rescore, force?}  202 + job id; 409 when one is already queued/running
+    GET  /admin/jobs, GET /admin/jobs/{id}      status, timestamps, counts, sanitized error
+    GET  /admin/audit                           recent audited actions
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, HTTPException, Query, Response, status
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import func, or_, select
+
+from app import audit, jobs
+from app.admin import RegistryViewer
+from app.admin_auth import AdminUser, AdminWrite
+from app.deps import DbSession
+from app.models import (
+    ADMIN_JOB_KINDS, AdminAuditLog, AdminJob, Brand, CrawlRun, Source, SourceCrawlState, User,
+)
+from app.registry_schemas import BrandCreate, BrandUpdate, Page, SourceCreate, SourceType, SourceUpdate
+from app.registry_service import source_out
+from app.routers import brands as brands_api
+from app.routers import sources as sources_api
+from app.routers.registry_common import DEFAULT_PAGE, DEFAULT_SIZE, PageParam, PageSizeParam
+
+router = APIRouter(prefix="/admin", tags=["admin"])
+_ADMIN_VIEW = RegistryViewer(is_admin=True, user=None)
+
+
+def _like(v: str) -> str:
+    return "%" + v.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+@router.get("/overview")
+def overview(admin: AdminUser, db: DbSession) -> dict:
+    count = lambda model, *w: db.scalar(select(func.count()).select_from(model).where(*w)) or 0  # noqa: E731
+    active = db.scalars(select(AdminJob).where(AdminJob.status.in_(("queued", "running")))).all()
+    return {"brands": {"total": count(Brand), "active": count(Brand, Brand.is_active.is_(True))},
+            "sources": {"total": count(Source), "active": count(Source, Source.is_active.is_(True))},
+            "creators": count(User, User.is_active.is_(True)), "administrators": count(User, User.is_admin.is_(True)),
+            "active_jobs": [jobs.job_out(j) for j in active]}
+
+
+# -------------------------------------------------------------------------------------------------- brands
+@router.get("/brands")
+def list_brands(admin: AdminUser, db: DbSession, page: PageParam = DEFAULT_PAGE, page_size: PageSizeParam = DEFAULT_SIZE,
+                q: Annotated[str | None, Query(max_length=100)] = None, industry: Annotated[str | None, Query(max_length=64)] = None,
+                include_inactive: bool = True):
+    return brands_api.list_brands(_ADMIN_VIEW, db, page, page_size, q, industry, None, include_inactive)
+
+
+@router.get("/brands/{brand_id}")
+def get_brand(brand_id: uuid.UUID, admin: AdminUser, db: DbSession):
+    return brands_api.get_brand(brand_id, _ADMIN_VIEW, db)
+
+
+@router.post("/brands", status_code=status.HTTP_201_CREATED)
+def create_brand(body: BrandCreate, admin: AdminWrite, db: DbSession):
+    out = brands_api.create_brand(body, db)
+    audit.record(db, admin, "brand.create", "brand", out.id, {"is_active": out.is_active})
+    db.commit()
+    return out
+
+
+@router.patch("/brands/{brand_id}")
+def update_brand(brand_id: uuid.UUID, body: BrandUpdate, admin: AdminWrite, db: DbSession):
+    out = brands_api.update_brand(brand_id, body, db)
+    audit.record(db, admin, "brand.update", "brand", brand_id, {"fields": sorted(body.model_fields_set)})
+    db.commit()
+    return out
+
+
+# ------------------------------------------------------------------------------------------------- sources
+def _source_row(db, s: Source) -> dict:
+    out = source_out(s).model_dump(mode="json")
+    st = db.get(SourceCrawlState, s.id)
+    run = db.scalar(select(CrawlRun).where(CrawlRun.source_id == s.id).order_by(CrawlRun.started_at.desc()).limit(1))
+    out["crawl"] = {
+        "last_attempted_at": st.last_attempted_at.isoformat() if st and st.last_attempted_at else None,
+        "last_successful_at": st.last_successful_at.isoformat() if st and st.last_successful_at else None,
+        "consecutive_failures": st.consecutive_failures if st else 0,
+        "last_run_status": run.status if run else None,
+        "last_run_articles_inserted": run.articles_inserted if run else None,
+        "last_run_error": jobs.sanitize(run.error_message) if run and run.error_message else None,
+    }
+    return out
+
+
+@router.get("/sources")
+def list_sources(admin: AdminUser, db: DbSession, page: PageParam = DEFAULT_PAGE, page_size: PageSizeParam = DEFAULT_SIZE,
+                 q: Annotated[str | None, Query(max_length=100)] = None, source_type: SourceType | None = None,
+                 is_active: bool | None = None, failing: bool | None = None) -> dict:
+    cond = []
+    if q and (needle := q.strip()):
+        cond.append(or_(Source.name.ilike(_like(needle), escape="\\"), Source.normalized_source_url.ilike(_like(needle.lower()), escape="\\")))
+    if source_type is not None:
+        cond.append(Source.source_type == source_type)
+    if is_active is not None:
+        cond.append(Source.is_active.is_(is_active))
+    if failing:
+        cond.append(Source.id.in_(select(SourceCrawlState.source_id).where(SourceCrawlState.consecutive_failures > 0)))
+    total = db.scalar(select(func.count()).select_from(Source).where(*cond)) or 0
+    rows = db.scalars(select(Source).where(*cond).order_by(Source.priority.desc(), Source.name, Source.id)
+                      .offset((page - 1) * page_size).limit(page_size)).all()
+    return {"items": [_source_row(db, s) for s in rows], "total": total, "page": page, "page_size": page_size}
+
+
+@router.get("/sources/{source_id}")
+def get_source(source_id: uuid.UUID, admin: AdminUser, db: DbSession) -> dict:
+    s = db.get(Source, source_id)
+    if s is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Source not found")
+    return _source_row(db, s)
+
+
+@router.post("/sources", status_code=status.HTTP_201_CREATED)
+def create_source(body: SourceCreate, admin: AdminWrite, db: DbSession) -> dict:
+    out = sources_api.create_source(body, db)
+    audit.record(db, admin, "source.create", "source", out.id, {"is_active": out.is_active})
+    db.commit()
+    return _source_row(db, db.get(Source, out.id))
+
+
+@router.patch("/sources/{source_id}")
+def update_source(source_id: uuid.UUID, body: SourceUpdate, admin: AdminWrite, db: DbSession) -> dict:
+    out = sources_api.update_source(source_id, body, db)
+    audit.record(db, admin, "source.update", "source", source_id, {"fields": sorted(body.model_fields_set)})
+    db.commit()
+    return _source_row(db, db.get(Source, out.id))
+
+
+# ----------------------------------------------------------------------------------------------------- jobs
+class JobIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal[*ADMIN_JOB_KINDS]
+    force: bool = False  # crawl only: ignore per-source minimum intervals/backoff (use sparingly)
+
+
+@router.post("/jobs", status_code=status.HTTP_202_ACCEPTED)
+def create_job(body: JobIn, admin: AdminWrite, db: DbSession, response: Response) -> dict:
+    """Queues a job and returns at once; a worker picks it up within a few seconds. One active job per kind."""
+    if body.force and body.kind != "crawl":
+        raise HTTPException(422, detail="force applies to crawl jobs only")
+    try:
+        job = jobs.enqueue(db, body.kind, {"force": True} if body.force else {}, admin.id)
+    except jobs.ActiveJob as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "job_already_active", "job_id": str(e.job_id),
+                            "message": f"A {body.kind} job is already queued or running."}) from None
+    audit.record(db, admin, "job.create", "job", job.id, {"kind": body.kind, "force": body.force})
+    db.commit()
+    response.headers["Location"] = f"/admin/jobs/{job.id}"
+    return jobs.job_out(job)
+
+
+@router.get("/jobs")
+def list_jobs(admin: AdminUser, db: DbSession, page: PageParam = DEFAULT_PAGE,
+              page_size: Annotated[int, Query(ge=1, le=50)] = 10, kind: Literal[*ADMIN_JOB_KINDS] | None = None) -> dict:
+    jobs.recover_stale(db)
+    cond = [AdminJob.kind == kind] if kind else []
+    total = db.scalar(select(func.count()).select_from(AdminJob).where(*cond)) or 0
+    rows = db.scalars(select(AdminJob).where(*cond).order_by(AdminJob.created_at.desc(), AdminJob.id)
+                      .offset((page - 1) * page_size).limit(page_size)).all()
+    return {"items": [jobs.job_out(j) for j in rows], "total": total, "page": page, "page_size": page_size}
+
+
+@router.get("/jobs/{job_id}")
+def get_job(job_id: uuid.UUID, admin: AdminUser, db: DbSession) -> dict:
+    jobs.recover_stale(db)
+    j = db.get(AdminJob, job_id)
+    if j is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Job not found")
+    return jobs.job_out(j)
+
+
+@router.get("/audit")
+def list_audit(admin: AdminUser, db: DbSession, page: PageParam = DEFAULT_PAGE,
+               page_size: Annotated[int, Query(ge=1, le=50)] = 20) -> dict:
+    total = db.scalar(select(func.count()).select_from(AdminAuditLog)) or 0
+    rows = db.scalars(select(AdminAuditLog).order_by(AdminAuditLog.created_at.desc(), AdminAuditLog.id)
+                      .offset((page - 1) * page_size).limit(page_size)).all()
+    return {"items": [{"id": str(r.id), "actor": r.actor_label, "action": r.action, "target_type": r.target_type,
+                       "target_id": r.target_id, "details": r.details, "created_at": r.created_at.isoformat()} for r in rows],
+            "total": total, "page": page, "page_size": page_size}

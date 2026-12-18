@@ -121,6 +121,11 @@ curl -s -X PATCH -H "X-Admin-API-Key: $ADMIN_API_KEY" -H 'Content-Type: applicat
 docker compose exec backend pytest -v tests/test_contacts.py tests/test_crm.py
 docker compose --profile e2e up -d --build --wait e2e-backend e2e-frontend      # SYNTHETIC research e2e (see README)
 
+# Admin console (see phase-14): admins are provisioned only with the backend command, for an existing active user
+docker compose exec backend python -m app.admin_cli grant --email you@example.com      # also: revoke, list
+docker compose exec backend pytest -v tests/test_admin.py tests/test_dashboard.py
+# Jobs run inside rss-worker (crawl) and matching-worker (rescore); both must be running to complete a job from /admin/jobs.
+
 # Feedback and outcomes (see phase-13)
 docker compose exec backend pytest -v tests/test_feedback.py
 

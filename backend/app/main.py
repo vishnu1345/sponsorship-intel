@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.routers import (
-    auth, brands, contacts, discovery, feedback, leads, meta, niches, notes, notifications, pitches, search, sources, users,
+    admin, auth, brands, contacts, dashboard, discovery, feedback, leads, meta, niches, notes, notifications, pitches, search, sources, users,
 )
 
 logger = logging.getLogger("app")
@@ -32,6 +32,8 @@ app.include_router(niches.router)
 app.include_router(notifications.router)
 app.include_router(pitches.router)
 app.include_router(feedback.router)
+app.include_router(dashboard.router)
+app.include_router(admin.router)
 
 
 @app.exception_handler(RequestValidationError)

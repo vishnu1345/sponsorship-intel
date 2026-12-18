@@ -2,6 +2,15 @@
 
 _Moved verbatim from the former CLAUDE.md._
 
+## Administrator access (Phase 14)
+
+`users.is_admin` is evaluated in the database on every request (not a token claim), so revocation is immediate. It is set only by
+`python -m app.admin_cli grant|revoke` (trusted shell access to the backend); no API, signup or profile body can set it. All `/admin/*`
+routes require an admin session, and writes also require CSRF + trusted Origin, independent of the frontend guard. The legacy
+`X-Admin-API-Key` never grants session-admin access and is still refused by the web proxy. Sensitive actions (grant/revoke, brand/source
+create and update, job triggers) are written to `admin_audit_log` with sanitized details. Job errors shown to admins are sanitized
+(no URLs, tokens or stack traces).
+
 ## Feedback and outcomes (Phase 13)
 
 Feedback rows are bound to the lead's creator by composite FK; every endpoint resolves the lead through the caller's own profile

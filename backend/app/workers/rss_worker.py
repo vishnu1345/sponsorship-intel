@@ -26,6 +26,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
+from app import jobs
 from app.crawler.config import CrawlerSettings, get_crawler_settings
 from app.crawler.logfmt import kv
 from app.crawler.service import RssCrawler
@@ -83,6 +84,21 @@ def install_signal_handlers(stop: threading.Event) -> None:
     signal.signal(signal.SIGINT, handler)
 
 
+def _crawl_job(crawler: RssCrawler, params: dict):
+    cycle = crawler.run_cycle(force=bool(params.get("force")))
+    if cycle is None:
+        return None, "busy", None
+    by_status: dict[str, int] = {}
+    for r in cycle.results:
+        by_status[r.status] = by_status.get(r.status, 0) + 1
+    result = {"sources_crawled": len(cycle.results), "not_due": cycle.not_due, "by_status": by_status,
+              "articles_inserted": sum(r.articles_inserted for r in cycle.results),
+              "duplicates_skipped": sum(r.duplicates_skipped for r in cycle.results), "interrupted": cycle.interrupted}
+    if cycle.results and all(r.status == "failed" for r in cycle.results):
+        return result, "run_failed", None
+    return result, None, None
+
+
 def run(settings: CrawlerSettings, *, once: bool, force: bool, stop: threading.Event) -> int:
     engine = create_engine(normalize_database_url(settings.database_url), pool_pre_ping=True,
                            hide_parameters=True, pool_size=2, max_overflow=2)
@@ -100,7 +116,9 @@ def run(settings: CrawlerSettings, *, once: bool, force: bool, stop: threading.E
                 crawler.run_cycle(force=force)
             except Exception:  # e.g. database briefly unavailable: log and try next interval
                 logger.exception(kv("crawl.cycle.error"))
-            stop.wait(settings.rss_crawl_interval_seconds)  # next cycle starts after this one ends: no overlap
+            # Sleeps in short slices; queued admin `crawl` jobs run between slices (same loop: never overlaps the schedule).
+            jobs.wait_and_run(stop, settings.rss_crawl_interval_seconds, crawler._sessions, "crawl",
+                              lambda params: _crawl_job(crawler, params))
         return 0
     finally:
         if crawler is not None:

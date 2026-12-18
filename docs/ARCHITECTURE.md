@@ -144,6 +144,7 @@ Copy `.env.example` → `.env` (git-ignored). Compose refuses to start if the DB
 | `NOTIFICATIONS_RATE_LIMIT_MAX` / `NOTIFICATIONS_RATE_LIMIT_WINDOW_SECONDS` | backend | `120` / `60` | Notification/digest API per user; `0` disables. |
 | `E2E_BACKEND_HOST_PORT` / `E2E_FRONTEND_HOST_PORT` | compose (profile `e2e`) | `8100` / `3100` | Synthetic research e2e stack (`<POSTGRES_DB>_e2e_test`). |
 | `LLM_PROVIDER` | discovery-agent | `ollama` | `ollama` or `mock` (fixed smoke-test policy). No paid/cloud LLM APIs. |
+| `JOB_POLL_SECONDS` | rss-worker, matching-worker | `5` | How often the worker loop checks the `admin_jobs` queue (clamped 1–60). |
 | `OLLAMA_BASE_URL` / `OLLAMA_MODEL` / `OLLAMA_NUM_CTX` | discovery-agent | `http://ollama:11434` / `qwen3:1.7b` / `8192` | Operator configuration, never model input. |
 | `LLM_TIMEOUT_SECONDS` | discovery-agent | `120` | Per model call (also capped by the remaining run time). |
 | `SEARCH_PROVIDER` / `SEARXNG_BASE_URL` | discovery-agent | `disabled` / empty | `searxng` only against an instance you operate or may use (JSON enabled). |
@@ -217,6 +218,7 @@ sponsorship-intel/
 │   │                          #   notification_outbox, notifications
 │   │                          #   0011 pitches (one current draft per lead)
 │   │                          #   0012 lead_feedback (+kind/value/reasons/note/source/score_snapshot), leads.outcome
+│   │                          #   0013 users.is_admin, leads.read_at, admin_audit_log, admin_jobs
 │   ├── tests/                 # conftest (isolated _test DB), test_health, test_auth, test_notes, test_profile,
 │   │                          #   test_registry_{normalization,schema,brands,sources,seed},
 │   │                          #   test_crawler_{normalize,fetch,netsafe,service}, test_rss_worker,

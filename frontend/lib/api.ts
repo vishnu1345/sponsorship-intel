@@ -82,7 +82,7 @@ export async function apiFetch<T = unknown>(path: string, init: RequestInit = {}
   return body as T;
 }
 
-export type User = { id: string; email: string; onboarding_completed: boolean };
+export type User = { id: string; email: string; onboarding_completed: boolean; is_admin?: boolean };
 
 export type Profile = {
   display_name: string;

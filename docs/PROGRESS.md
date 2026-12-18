@@ -18,6 +18,7 @@ Keep this file short and current: update it whenever a phase lands or a decision
 | 11 | `digest-worker`: opt-in weekly/daily digests (in-app bell + email via outbox), console/SMTP providers, scoped unsubscribe | phase-11 |
 | 12 | On-demand pitch drafts on the lead page: local-LLM draft with validated output, labelled template fallback, revision-checked edits | phase-12 |
 | 13 | Creator feedback: relevance (incl. unsure) and opportunity outcomes with reasons, private notes, history and score snapshots; contextual prompts | phase-13 |
+| 14 | App shell + creator dashboard/relationships/settings, persistent read state; session admin role (CLI-provisioned) with audit log; admin brand/source console; async crawl/re-score jobs | phase-14 |
 
 ## Key decisions (still binding)
 - Free/local only: no paid APIs, no remote inference.
@@ -27,10 +28,11 @@ Keep this file short and current: update it whenever a phase lands or a decision
 - Nothing is sent to brands (no outreach). Creators get in-app digests, and email only after explicit opt-in; the default email provider is `console` (simulates). No production email delivery is configured or authorized; Mailpit is dev-only.
 - Notification cooldown moves only on a qualifying delivery (in-app persisted or SMTP-accepted email); simulated/failed/unknown never count. Delivery is at-least-once for definite failures and at-most-once for ambiguous SMTP outcomes: no exactly-once claim.
 - Instagram data is self-reported; no Meta integration yet. Legal pages are placeholders.
-- Migrations run at backend start (`alembic upgrade head`); latest migration `0012`.
+- Migrations run at backend start (`alembic upgrade head`); latest migration `0013`.
+- Phase 14: admin = `users.is_admin` checked in the DB per request, granted only by `python -m app.admin_cli`; admin jobs are one active per kind (partial unique index) run by the existing workers; frontend stays plain CSS (no Tailwind/shadcn migration).
 
 ## Current limitations (summary; full list in LIMITATIONS.md)
-- Dev-grade auth: no JWT revocation, in-process rate limits, single shared admin key, no admin UI/audit log.
+- Dev-grade auth: no JWT revocation, in-process rate limits, a shared legacy admin key for scripts; session admins are a single role (no fine-grained permissions); admin audit log has no retention policy or UI filters.
 - Dev-only deployment: `next dev`, no production frontend image or egress-restricted network for the crawler.
 - Thresholds (duplicates, events, scoring) are uncalibrated against real data; NER is small and English-only.
 - Contacts are manual/seed only; CRM has one stage per brand, no reminders/deals.
@@ -40,8 +42,8 @@ Keep this file short and current: update it whenever a phase lands or a decision
 - Digests: see LIMITATIONS.md (no bounce/complaint handling, tokens never expire, notification/digest rows have no retention policy).
 
 ## Upcoming work (not started; confirm scope before starting)
-- Production hardening: real admin accounts/roles/audit log, JWT revocation, production images, egress controls.
-- Profile edit UI, terms re-acceptance, matching-profile settings UI.
+- Production hardening: JWT revocation, finer admin roles, production images, egress controls.
+- Terms re-acceptance, matching-profile settings UI.
 - Official Instagram (Meta Business/Creator) integration for verified data.
 - Production email delivery (needs explicit authorization, a sending domain with SPF/DKIM, bounce handling), outreach (not authorized), retention policies, metrics/alerting.
 - Remove `notes`; consider Postgres RLS.

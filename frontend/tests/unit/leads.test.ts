@@ -59,11 +59,13 @@ describe("safe external URLs", () => {
 describe("lead list query", () => {
   it("builds bounded query strings from filters", () => {
     expect(leadsQuery(DEFAULT_FILTERS)).toBe("/creators/me/leads?page=1&page_size=10&status=open&sort=score");
-    const q = leadsQuery({ page: 0, status: "all", signal_type: "product_launch", crm_stage: "contacted", sort: "recent" });
+    const q = leadsQuery({ page: 0, status: "all", signal_type: "product_launch", crm_stage: "contacted", sort: "recent", q: " glow ", unread: true });
     expect(q).toContain("page=1");
     expect(q).toContain("signal_type=product_launch");
     expect(q).toContain("crm_stage=contacted");
     expect(q).toContain("sort=recent");
+    expect(q).toContain("q=glow");
+    expect(q).toContain("unread=true");
     expect(q).not.toContain("creator_id");
   });
   it("counts pages", () => {

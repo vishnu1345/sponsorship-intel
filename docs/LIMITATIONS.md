@@ -57,6 +57,15 @@ _Moved verbatim from the former CLAUDE.md._
     first start; no retention policy for derived tables; `processing_attempts` counts every claim (a manual reset to
     `pending` does not zero it, `--retry-failed`/`--reprocess-stale` do).
 
+- Dashboard and admin (Phase 14):
+  - One admin role (no per-action permissions); the audit log has no retention policy and the UI shows only the latest entries.
+  - Jobs only complete while the matching/rss worker containers run; a job queued with no worker stays `queued`. Job results are counts only;
+    a crashed worker's job is failed as `worker_interrupted` after 30 minutes. The audit row for a brand/source write is a second commit,
+    so a crash between the two can lose the audit row (the write itself is never lost).
+  - Brand/source admin screens edit core fields only (industries/business-model terms remain API-managed). Read state is per opportunity, not per notification.
+  - The admin "re-score" job is a full matching run for all creators. Dev-mode Next.js logs "instant navigation" validation warnings for the client-rendered pages.
+  - Not verified live: the crawl job against real feeds (only through unit tests with a fake crawler); the rescore job was run end to end on synthetic e2e data.
+
 - Feedback and outcomes (Phase 13):
   - Self-reported and unverified; no reminders (prompts appear only when the lead page is opened); one current relevance and one
     current outcome per lead (older values live in the history); outcomes are per lead while the CRM stage is per brand.

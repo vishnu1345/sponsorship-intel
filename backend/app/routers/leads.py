@@ -222,6 +222,7 @@ def _lead_out(db: Session, lead: Lead, event: Event, brand: Brand, now: datetime
                              "Not confirmed: the evidence shows a brand signal, not that the brand wants to sponsor you."),
         "reasons": b.get("explanations", []),
         "status": lead.status, "relevance_feedback": lead.relevance_feedback,
+        "read": lead.read_at is not None, "read_at": lead.read_at.isoformat() if lead.read_at else None,
         "notification_eligible": is_notification_eligible(lead, now),
         "first_matched_at": lead.first_matched_at.isoformat(), "last_scored_at": lead.last_scored_at.isoformat(),
         "scoring_version": lead.scoring_version,
@@ -257,6 +258,8 @@ def list_leads(
     notification_eligible: bool | None = None,
     crm_stage: Annotated[Literal[*CRM_STAGES] | None, Query()] = None,
     sort: Literal["score", "recent", "freshness", "intent"] = "score",
+    search: Annotated[str | None, Query(alias="q", max_length=100)] = None,
+    unread: bool | None = None,
 ) -> dict:
     """`status=open` (default) = active + saved. Ordered by the sort key, ties broken by lead id."""
     _rate_limit(user.id, settings)
@@ -276,6 +279,11 @@ def list_leads(
         q = q.where(Lead.status == lead_status)
     if min_score is not None:
         q = q.where(Lead.score >= min_score)
+    if search and search.strip():  # brand or event title (plain substring, wildcards escaped)
+        like = "%" + search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        q = q.where(Brand.name.ilike(like, escape="\\") | Event.name.ilike(like, escape="\\"))
+    if unread is not None:
+        q = q.where(Lead.read_at.is_(None) if unread else Lead.read_at.is_not(None))
     if signal_type:
         q = q.where(Event.signal_type == signal_type)
     if notification_eligible is not None:
@@ -303,6 +311,42 @@ def get_lead(lead_id: uuid.UUID, user: CurrentUser, db: DbSession,
     lead, event, brand = _owned_lead(db, _profile(db, user.id), lead_id)
     rel = crm.get_relationship(db, lead.creator_id, lead.brand_id)
     return _lead_out(db, lead, event, brand, datetime.now(UTC), True, rel)
+
+
+@router.post("/leads/read-all")
+def mark_all_read(ctx: Annotated[AuthContext, Depends(require_csrf)], db: DbSession,
+                  settings: Annotated[Settings, Depends(get_settings)]) -> dict:
+    """Marks the creator's own open (active/saved) leads as seen. Read state is its own flag: it never touches CRM,
+    feedback, scores or notification state."""
+    _rate_limit(ctx.user.id, settings)
+    profile = _profile(db, ctx.user.id)
+    n = db.execute(text("UPDATE leads SET read_at = now() WHERE creator_id = :c AND read_at IS NULL "
+                        "AND status IN ('active', 'saved')"), {"c": profile.id}).rowcount
+    db.commit()
+    return {"marked": n}
+
+
+def _set_read(lead_id: uuid.UUID, ctx: AuthContext, db: Session, settings: Settings, read: bool) -> dict:
+    _rate_limit(ctx.user.id, settings)
+    lead, _event, _brand = _owned_lead(db, _profile(db, ctx.user.id), lead_id, lock=True)
+    if read and lead.read_at is None:
+        lead.read_at = datetime.now(UTC)
+    elif not read:
+        lead.read_at = None
+    db.commit()
+    return {"id": str(lead.id), "read": lead.read_at is not None, "read_at": lead.read_at.isoformat() if lead.read_at else None}
+
+
+@router.post("/leads/{lead_id}/read")
+def mark_read(lead_id: uuid.UUID, ctx: Annotated[AuthContext, Depends(require_csrf)], db: DbSession,
+              settings: Annotated[Settings, Depends(get_settings)]) -> dict:
+    return _set_read(lead_id, ctx, db, settings, True)
+
+
+@router.post("/leads/{lead_id}/unread")
+def mark_unread(lead_id: uuid.UUID, ctx: Annotated[AuthContext, Depends(require_csrf)], db: DbSession,
+                settings: Annotated[Settings, Depends(get_settings)]) -> dict:
+    return _set_read(lead_id, ctx, db, settings, False)
 
 
 class FeedbackIn(BaseModel):

@@ -22,6 +22,7 @@ import uuid
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+from app import jobs
 from app.crawler.logfmt import kv
 from app.db import normalize_database_url
 from app.embeddings.client import HttpDocumentEmbedder
@@ -53,6 +54,23 @@ def run_locked(engine, service: MatchingService, **kwargs) -> int:
             conn.commit()
 
 
+def _rescore_job(engine, service: MatchingService):
+    with engine.connect() as conn:
+        if not conn.scalar(text("SELECT pg_try_advisory_lock(:k)"), {"k": MATCHING_LOCK_KEY}):
+            conn.rollback()
+            return None, "busy", None
+        conn.commit()
+        try:
+            report = service.run(trigger="manual")
+        finally:
+            conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": MATCHING_LOCK_KEY})
+            conn.commit()
+    result = report.counts() | {"status": report.status}
+    if report.status == "failed":
+        return result, "run_failed", "; ".join(report.errors[:2])
+    return result, None, None
+
+
 def run(settings: MatchingSettings, *, once: bool, stop: threading.Event, creator_id: uuid.UUID | None = None,
         event_id: uuid.UUID | None = None, embedder=None) -> int:
     engine = create_engine(normalize_database_url(settings.database_url), pool_pre_ping=True, hide_parameters=True,
@@ -72,7 +90,9 @@ def run(settings: MatchingSettings, *, once: bool, stop: threading.Event, creato
                 run_locked(engine, service, **kwargs)
             except Exception:
                 logger.exception(kv("matching.cycle.error"))
-            stop.wait(settings.matching_interval_seconds)
+            # Queued admin `rescore` jobs run between sleep slices (same loop: never overlaps the scheduled run).
+            jobs.wait_and_run(stop, settings.matching_interval_seconds, service.sessions, "rescore",
+                              lambda params: _rescore_job(engine, service))
         return 0
     finally:
         close = getattr(embedder, "close", None)

@@ -1,14 +1,13 @@
 import type { Metadata } from "next";
 
-import Dashboard from "./dashboard";
+import Overview from "./overview";
 
-export const metadata: Metadata = { title: "Dashboard · Sponsorship Intel" };
+export const metadata: Metadata = { title: "Overview · Sponsorship Intel" };
 
 export default function DashboardPage() {
   return (
     <main className="dash-page">
-      <h1>Dashboard</h1>
-      <Dashboard />
+      <Overview />
     </main>
   );
 }

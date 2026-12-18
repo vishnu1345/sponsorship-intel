@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 const AUTH_COOKIE = "si_access";
+// (Phase 14: session administrators use /api/admin/* from the browser, authorized server-side per request.)
 // The temporary admin API key is for operators calling the backend directly (published on
 // 127.0.0.1 only). The browser-facing /api proxy refuses it, so the admin API is never
 // reachable through the public frontend origin, even by someone holding the key.
@@ -21,7 +22,7 @@ export function proxy(request: NextRequest) {
   }
 
   // Optimistic gate only: redirects visitors without an auth cookie away from private
-  // pages (/dashboard, /onboarding) before rendering. Onboarding-status routing happens
+  // pages (/dashboard, /admin, /onboarding) before rendering. Onboarding-status routing happens
   // client-side from /api/users/me (see lib/use-session.ts). The real check is the
   // backend (GET /api/users/me -> 401), which the dashboard also handles by redirecting.
   if (!request.cookies.has(AUTH_COOKIE)) {
@@ -31,5 +32,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/onboarding/:path*", "/api", "/api/:path*"],
+  matcher: ["/dashboard/:path*", "/admin/:path*", "/onboarding/:path*", "/api", "/api/:path*"],
 };
