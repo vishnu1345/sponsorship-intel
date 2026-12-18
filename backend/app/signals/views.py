@@ -78,7 +78,7 @@ def list_events(s: Session, *, status: str | None, signal_type: str | None, revi
         SELECT e.id, b.name AS brand, b.verification_state AS brand_verification, e.name AS title, e.status,
                e.origin, e.review_source, e.signal_type, e.brand_role, e.classification_method, e.evidence_confidence,
                e.decision_reasons, e.explicit_open_call, e.event_date, e.expires_at, e.first_seen_at, e.last_seen_at,
-               e.evaluated_at, e.policy_version,
+               e.evaluated_at, e.policy_version, e.audience, e.marketing_relevance,
                (SELECT count(*) FROM event_articles ea WHERE ea.event_id = e.id) AS articles,
                (SELECT count(*) FROM leads l WHERE l.event_id = e.id) AS leads
         FROM events e JOIN brands b ON b.id = e.brand_id {where}

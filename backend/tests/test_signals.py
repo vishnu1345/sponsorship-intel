@@ -138,10 +138,25 @@ def test_roles_agency_publisher_partner_parent_venue_and_sponsor():
     assert incidental.signal_type is None and incidental.brand_role == "incidental"
 
 
-def test_business_audience_cue():
-    assert cls("Zentrova launches AI tools for marketers and agencies").features.get("business_audience")
-    assert cls("Zentrova introduces analytics platform for brands").features.get("business_audience")
-    assert not cls("Zentrova launches vitamin C serum range").features.get("business_audience")
+@pytest.mark.parametrize("title,summary,audience,relevance", [
+    ("Zentrova launches AI tools for marketers and agencies", None, "business", "plausible"),
+    ("Zentrova introduces analytics platform for brands", None, "business", "plausible"),
+    ("Zentrova adds AI tools for brands", "The tools help marketers reach more customers and consumers.", "business",
+     "plausible"),
+    ("Zentrova launches shopping app for consumers and tools for retailers", None, "mixed", "plausible"),
+    ("Zentrova launches vitamin C serum range", "Available on its online store for shoppers.", "consumer",
+     "plausible"),
+    ("Zentrova ropes in actor Mira Kapoor as brand ambassador", None, "consumer", "direct"),
+    ("Zentrova launches campaign with 30 creators for its festive range", None, "consumer", "direct"),
+    ("Zentrova launches new repair programme for its phones", None, "unknown", "unlikely"),
+    ("Zentrova rolls out new features limiting teenagers' screen time", None, "unknown", "unlikely"),
+    ("Zentrova partners with Quillora to develop high-efficiency solar panels", None, "business", "unlikely"),
+    ("Zentrova to invest ₹500 crore in new manufacturing plant", None, "business", "unlikely"),
+])
+def test_audience_and_marketing_relevance(title, summary, audience, relevance):
+    c = cls(title, summary, others=["Quillora"])
+    assert c.signal_type is not None
+    assert (c.features["audience"], c.features["marketing_relevance"]) == (audience, relevance), c.features
 
 
 def test_explicit_dates_only():
@@ -202,9 +217,12 @@ def test_pending_and_rejected_reasons():
     old = decide(evidence(member(published_at=NOW - timedelta(days=P.max_evidence_age_days + 1))), P, NOW)
     assert old.status == "rejected" and old.reasons == ["stale_evidence"]
     assert P.version != EligibilityPolicy(max_evidence_age_days=10).version
-    b2b = decide(evidence(member(business_audience=True)), P, NOW)
-    assert b2b.status == "candidate" and b2b.reasons == ["business_audience_only"]
-    assert decide(evidence(member(business_audience=True), member()), P, NOW).status == "accepted"
+    b2b = decide(evidence(member(audience="business", marketing_relevance="plausible")), P, NOW)
+    assert b2b.status == "accepted" and b2b.audience == "business"  # audience-aware matching, no blanket hold
+    ops = decide(evidence(member(marketing_relevance="unlikely", relevance_cues={"operational": ["repair"]})), P, NOW)
+    assert ops.status == "rejected" and ops.reasons == ["not_creator_marketing_activity", "operational:repair"]
+    mixed = decide(evidence(member(marketing_relevance="unlikely"), member(marketing_relevance="direct")), P, NOW)
+    assert mixed.status == "accepted" and mixed.marketing_relevance == "direct"
 
 
 # ------------------------------------------------------------------------------------------------- LLM (pure)
@@ -234,7 +252,8 @@ def test_single_source_event_is_created_classified_and_accepted_automatically():
     report = run()
     assert report.status == "ok" and report.events_created == 1 and report.accepted == 1
     assert events() == [("Zentrova", "accepted", "single_source", "influencer_campaign", "auto_policy", "high",
-                         ["strong_single_source", "influencer_campaign:primary"])]
+                         ["strong_single_source", "influencer_campaign:primary", "relevance:direct",
+                          "audience:consumer"])]
     row = q("SELECT observed_fact, brand_role, classification_method, policy_version, reviewed_at IS NOT NULL "
             "FROM events")[0]
     assert row == ("Zentrova launches influencer campaign with 50 beauty creators", "primary", "rule",

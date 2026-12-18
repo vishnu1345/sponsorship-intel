@@ -28,7 +28,7 @@ from datetime import UTC, datetime, timedelta
 
 from app.normalization import normalize_name
 
-RULESET = "signals-rules-2"  # 2: business-audience (B2B) cue
+RULESET = "signals-rules-4"  # 2: B2B cue; 3: full-text sentences, audience + relevance; 4: audience from the activity
 STRENGTH_RANK = {"none": 0, "weak": 1, "moderate": 2, "strong": 3}
 # Higher = more relevant to creator sponsorship (mirrors the matching intent weights; used only for tie-breaks).
 SIGNAL_PRIORITY = {"public_creator_recruitment": 9, "explicit_collaboration_invitation": 8,
@@ -163,13 +163,40 @@ _CORPORATE = re.compile(
     r"\b(?:quarterly|q[1-4]\s+results|net\s+profit|revenue\s+(?:grew|rose|fell)|share\s+price|shares\s+(?:rose|fell)|"
     r"ipo|listing|price\s+cut|cuts?\s+(?:\w+\s+){0,3}prices|board|layoffs?|lawsuit|penalty|fine[ds]?|probe)\b",
     re.IGNORECASE)
-# The activity targets businesses, not consumers (tools for brands/marketers, enterprise products): creator
-# sponsorship is unlikely, so such events wait for review instead of being accepted automatically.
-_B2B = re.compile(
-    r"\b(?:for|helps?|helping|enables?|lets?|allows?)\s+(?:\w+\s+){0,2}(?:brands|agencies|marketers|advertisers|"
-    r"enterprises?|businesses|companies|retailers|publishers|sellers|merchants|b2b\s+\w+)\b|\benterprise\b|\bb2b\b|"
-    r"\bsaas\b|\bmarketing\s+(?:budgets?|teams?|tools?|products?|technology)\b|\bagentic\s+marketing\b|"
-    r"\bbrand\s+briefs?\b|\bad\s*tech\b|\bmartech\b", re.IGNORECASE)
+# Phase 15C relevance cues (generic vocabulary, never brand names). Who the activity is for, and whether it is the
+# kind of activity brands support with creators, as opposed to operational or industrial business news.
+_CREATOR_CUES = re.compile(
+    r"\b(?:influencers?|content\s+creators?|creators?|youtubers?|instagrammers?|bloggers?|vloggers?|ugc|"
+    r"brand\s+ambassadors?|ambassadors?|celebrit(?:y|ies)|social\s+media\s+(?:campaign|push|challenge)|"
+    r"digital\s+campaign|ad\s+film|brand\s+film|reels?|shorts|hashtag|#\w+|meme|collab(?:oration)?s?)\b", re.IGNORECASE)
+_CONSUMER_CUES = re.compile(
+    r"\b(?:consumers?|customers?|shoppers?|buyers?|users?|fans|viewers|audiences?|famil(?:y|ies)|women|men|kids|"
+    r"gen\s*z|millennials|households|travell?ers|gamers|parents|students|riders|"
+    r"priced\s+at|available\s+(?:on|at|in|across)|stores?|outlets?|d2c|e-?commerce|online\s+store|app\s+store|"
+    r"skincare|haircare|makeup|cosmetics?|apparel|fashion|footwear|snacks?|beverages?|drinks?|chocolates?|"
+    r"smartphones?|earbuds|wearables?|gaming|streaming|ott|subscribers?|festive|diwali|holi|sale|discounts?|offers?)\b",
+    re.IGNORECASE)
+_BUSINESS_CUES = re.compile(
+    r"\b(?:for|helps?|helping|enables?|lets?|allows?|platform\s+for|tools?\s+for)\s+(?:\w+\s+){0,2}"
+    r"(?:brands|agencies|marketers|advertisers|enterprises?|businesses|companies|retailers|publishers|sellers|"
+    r"merchants|manufacturers|developers|banks|insurers|hospitals)\b|"
+    r"\b(?:enterprise|b2b|saas|martech|ad\s*tech|api|marketing\s+(?:budgets?|teams?|tools?|technology)|"
+    r"agentic\s+marketing|brand\s+briefs?|procurement|data\s+cent(?:re|er)s?)\b", re.IGNORECASE)
+_INDUSTRIAL_CUES = re.compile(
+    r"\b(?:manufactur\w*|factory|plant(?!-)|production\s+(?:capacity|line|facility)|supply\s+chain|supplier|"
+    r"solar\s+(?:panels?|modules?|cells?)|semiconductors?|chips?\s+(?:plant|fab)|battery\s+cells?|"
+    r"components?|industrial|r&d|research\s+and\s+development|joint\s+development|develop\s+(?:\w+\s+){0,3}"
+    r"(?:panels?|modules?|cells?|components?|materials?)|capex|infrastructure)\b", re.IGNORECASE)
+_OPERATIONAL_CUES = re.compile(
+    r"\b(?:repairs?|warranty|service\s+(?:cent(?:re|er)s?|programs?|programmes?|network)|customer\s+support|"
+    r"recalls?|outage|safety\s+(?:features?|measures?|tools?)|parental\s+controls?|screen\s+time|"
+    r"teen(?:age)?(?:s|ers)?(?:'s|’s)?\s+(?:accounts?|safety|protections?)|limit(?:s|ing)?\s+(?:\w+\s+){0,3}"
+    r"(?:time|access|usage)|restrictions?|privacy|compliance|regulat\w+|policy\s+(?:update|change)|"
+    r"terms\s+of\s+service|settlement|tariffs?|price\s+(?:hike|cut|increase)|layoffs?|"
+    r"stake|acquisition|acquires?|merger|ipo)\b", re.IGNORECASE)
+DIRECT_SUBTYPES = frozenset({"ambassador", "sponsorship", "influencer_campaign", "creator_collaboration",
+                             "open_call", "creator_programme"})
+
 _COMMERCIAL_WORDS = re.compile(
     r"\b(?:campaign|launch\w*|partner\w*|ambassador|sponsor\w*|collaborat\w*|influencer|creators?|marketing|"
     r"brand\s+film|ad\s+film|offer|sale|festive|unveil\w*|introduc\w*|activation)\b", re.IGNORECASE)
@@ -272,21 +299,36 @@ class Sentence:
     index: int        # 0 = title or first summary sentence
 
 
-def sentences(title: str, summary: str | None) -> list[Sentence]:
+MAX_CONTENT_SENTENCES = 40
+MAX_CONTENT_CHARS = 6000
+
+
+def _split(field: str, text: str, limit: int | None = None) -> list[Sentence]:
+    out, pos = [], 0
+    for i, part in enumerate(_SENTENCE_SPLIT.split(text)):
+        start = text.find(part, pos)
+        if part.strip():
+            out.append(Sentence(field, start, part, i))
+            if limit is not None and len(out) >= limit:
+                break
+        pos = start + len(part)
+    return out
+
+
+def sentences(title: str, summary: str | None, content: str | None = None) -> list[Sentence]:
+    """Title, summary sentences and (Phase 15C) the first sentences of the extracted article text. Content
+    sentences are never 'lead' sentences, so a signal found only there is at most moderate."""
     out = [Sentence("title", 0, title, 0)] if title and title.strip() else []
     if summary:
-        pos = 0
-        for i, part in enumerate(_SENTENCE_SPLIT.split(summary)):
-            start = summary.find(part, pos)
-            if part.strip():
-                out.append(Sentence("summary", start, part, i))
-            pos = start + len(part)
+        out += _split("summary", summary)
+    if content:
+        out += _split("content", content[:MAX_CONTENT_CHARS], MAX_CONTENT_SENTENCES)
     return out
 
 
 def input_hash(title: str, summary: str | None, brand: BrandForms, others: list[BrandForms], source: str,
-               published_at: datetime | None, version: str) -> str:
-    payload = json.dumps({"t": title, "s": summary or "", "b": [brand.name, sorted(brand.forms)],
+               published_at: datetime | None, version: str, content_hash: str | None = None) -> str:
+    payload = json.dumps({"t": title, "s": summary or "", "c": content_hash, "b": [brand.name, sorted(brand.forms)],
                           "o": sorted(o.name for o in others), "src": source,
                           "p": published_at.isoformat() if published_at else None, "v": version}, sort_keys=True)
     return hashlib.sha256(payload.encode()).hexdigest()
@@ -393,8 +435,8 @@ def extract_dates(text: str, ref: datetime) -> tuple[datetime | None, datetime |
 
 # ------------------------------------------------------------------------------------------ classify
 def classify(title: str, summary: str | None, brand: BrandForms, others: list[BrandForms], *, source_name: str,
-             published_at: datetime | None, mention_spans: dict[str, list[tuple[int, int]]] | None = None
-             ) -> Classification:
+             published_at: datetime | None, mention_spans: dict[str, list[tuple[int, int]]] | None = None,
+             content: str | None = None) -> Classification:
     """mention_spans: NER/matcher offsets of this brand per field ('title' / 'summary'), added to name matches."""
     ref = published_at or datetime.now(UTC)
     result = Classification()
@@ -413,7 +455,7 @@ def classify(title: str, summary: str | None, brand: BrandForms, others: list[Br
     non_signal_reasons: set[str] = set()
     commercial_near_brand = False
 
-    for sent in sentences(title, summary):
+    for sent in sentences(title, summary, content):
         spans = [(m.start(), m.end()) for m in pattern.finditer(sent.text)] if pattern else []
         for fs, fe in (mention_spans or {}).get(sent.field, []):
             if sent.start <= fs and fe <= sent.start + len(sent.text):
@@ -502,10 +544,13 @@ def classify(title: str, summary: str | None, brand: BrandForms, others: list[Br
     result.quote, result.quote_field, result.quote_start = sent.text.strip(), sent.field, \
         sent.start + (len(sent.text) - len(sent.text.lstrip()))
     result.event_date, result.expires_at = extract_dates(sent.text, ref)
-    if _B2B.search(title or "") or _B2B.search(sent.text):
+    audience, relevance, cues = assess(title, summary, content, sent.text, pat, result.explicit_open_call)
+    result.features.update({"audience": audience, "marketing_relevance": relevance, "relevance_cues": cues})
+    if audience == "business":
         result.features["business_audience"] = True
-        result.reasons.append("business_audience")
     result.reasons.append(f"{pat.signal_type}:{pat.subtype}")
+    if relevance == "unlikely":
+        result.reasons.append("not_creator_marketing_activity")
     if commentary:
         result.reasons.append("commentary_or_interview_capped")
     if not title_has_brand:
@@ -513,6 +558,55 @@ def classify(title: str, summary: str | None, brand: BrandForms, others: list[Br
     result.reasons += sorted(non_signal_reasons - {"appointment_or_executive_move"})
     result.features["alternatives"] = sorted({f"{c[0].signal_type}:{c[0].subtype}" for c in candidates})
     return result
+
+
+def _hits(rx: re.Pattern, *texts: str | None) -> list[str]:
+    found: list[str] = []
+    for t in texts:
+        for m in rx.finditer(t or ""):
+            w = m.group(0).lower()
+            if w not in found:
+                found.append(w)
+    return found[:6]
+
+
+def assess(title: str, summary: str | None, content: str | None, quote: str, pat: Pattern,
+           open_call: bool) -> tuple[str, str, dict]:
+    """(audience, marketing_relevance, cues) for a meaningful signal. Audience: consumer | business | mixed |
+    unknown. Relevance: direct (creators / ambassadors / sponsorship are part of the activity), plausible (consumer
+    or marketer-facing activity brands often promote with creators), unlikely (operational updates, industrial or
+    corporate-finance activity). The quote and the title decide relevance; the article body only adds creator and
+    audience cues, so a stray word deep in the text cannot turn operational news into marketing."""
+    head = f"{title or ''} {quote}"
+    body = f"{summary or ''} {(content or '')[:MAX_CONTENT_CHARS]}"
+    creator = _hits(_CREATOR_CUES, head, body)
+    consumer = _hits(_CONSUMER_CUES, head, body)
+    business = _hits(_BUSINESS_CUES, head, summary)
+    industrial = _hits(_INDUSTRIAL_CUES, head)
+    operational = _hits(_OPERATIONAL_CUES, head)
+    consumer_head = _hits(_CONSUMER_CUES, head)  # who the ACTIVITY (title / quote) is described as serving
+    if business and not consumer_head:
+        audience = "business"  # consumer words elsewhere in the article ("their customers") do not make it mixed
+    elif consumer_head and (business or industrial):
+        audience = "mixed"
+    elif consumer or pat.subtype in DIRECT_SUBTYPES or pat.signal_type == "seasonal_promotion":
+        audience = "consumer"
+    elif industrial:
+        audience = "business"
+    else:
+        audience = "unknown"
+    if open_call or pat.subtype in DIRECT_SUBTYPES or (pat.signal_type == "marketing_campaign" and _hits(_CREATOR_CUES, head)):
+        relevance = "direct"
+    elif operational and not _hits(_CREATOR_CUES, head):
+        relevance = "unlikely"
+    elif industrial and not consumer:
+        relevance = "unlikely"
+    elif pat.signal_type in CONTEXT_SIGNALS and audience not in ("consumer", "mixed"):
+        relevance = "unlikely"
+    else:
+        relevance = "plausible"
+    return audience, relevance, {"creator": creator, "consumer": consumer[:4], "business": business,
+                                 "industrial": industrial, "operational": operational}
 
 
 def _role_inside_match(text: str, ms: int, me: int, others: list[tuple[int, int]]) -> str:

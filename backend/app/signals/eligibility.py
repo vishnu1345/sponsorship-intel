@@ -4,7 +4,13 @@ Outcomes (events.status, review_source='auto_policy'):
   accepted   the responsible brand's activity is explicit enough and fresh: may become creator leads
   candidate  plausible but not established (single moderate source, LLM-only evidence, suspected duplicate
              brand, unconfirmed provisional identity, context signal without corroboration, inactive brand)
-  rejected   no meaningful signal for this brand, the brand is not the responsible party, expired or stale
+  rejected   no meaningful signal for this brand, the brand is not the responsible party, expired or stale,
+             or (Phase 15C) the activity is not creator-marketing activity (operational / industrial / corporate
+             finance news)
+
+Each decision also carries the event's audience (consumer / business / mixed / unknown) and marketing relevance
+(direct / plausible / unlikely); business-audience events are no longer held back: matching decides which
+creators they fit (audience-aware compatibility).
 
 Evidence confidence (high / medium / low) describes the EVIDENCE, never the recommendation: it is stored and shown,
 and is not part of any lead score.
@@ -40,7 +46,9 @@ class MemberEvidence:
     event_date: datetime | None
     expires_at: datetime | None
     reasons: tuple[str, ...] = ()
-    business_audience: bool = False  # the activity targets businesses (tools for brands / marketers), not consumers
+    audience: str | None = None          # consumer | business | mixed | unknown (rules.assess)
+    marketing_relevance: str | None = None  # direct | plausible | unlikely
+    relevance_cues: dict = field(default_factory=dict, hash=False, compare=False)
 
     @property
     def meaningful(self) -> bool:
@@ -65,6 +73,31 @@ class Decision:
     best: MemberEvidence | None = None
     independent_stories: int = 0
     details: dict = field(default_factory=dict)
+    audience: str | None = None
+    marketing_relevance: str | None = None
+    relevance_reasons: list[str] = field(default_factory=list)
+
+
+RELEVANCE_RANK = {"unlikely": 0, "plausible": 1, "direct": 2}
+
+
+def _audience(members: list[MemberEvidence]) -> str:
+    seen = {m.audience for m in members if m.audience and m.audience != "unknown"}
+    if "mixed" in seen or {"consumer", "business"} <= seen:
+        return "mixed"
+    return next(iter(seen)) if seen else "unknown"
+
+
+def _relevance(members: list[MemberEvidence]) -> tuple[str, list[str]]:
+    rated = [m for m in members if m.marketing_relevance]
+    if not rated:
+        return "plausible", []
+    top = max(rated, key=lambda m: RELEVANCE_RANK.get(m.marketing_relevance, 1))
+    reasons = []
+    for kind in ("creator", "operational", "industrial", "business", "consumer"):
+        for cue in (top.relevance_cues or {}).get(kind, [])[:3]:
+            reasons.append(f"{kind}:{cue}")
+    return top.marketing_relevance, reasons
 
 
 def _rank(m: MemberEvidence) -> tuple:
@@ -106,12 +139,20 @@ def decide(ev: EventEvidence, policy: EligibilityPolicy, now: datetime) -> Decis
         confidence = "low"
     details = {"independent_stories": independent, "supporting_articles": len(members),
                "meaningful_articles": len(meaningful)}
+    audience = _audience(meaningful)
+    relevance, relevance_reasons = _relevance(meaningful)
+
+    def out(status: str, reasons: list[str]) -> Decision:
+        return Decision(status, reasons, confidence, best, independent, details, audience, relevance,
+                        relevance_reasons)
 
     expires = best.expires_at
     if expires is not None and expires <= now:
-        return Decision("rejected", ["expired"], confidence, best, independent, details)
+        return out("rejected", ["expired"])
     if newest is not None and now - newest > timedelta(days=policy.max_evidence_age_days):
-        return Decision("rejected", ["stale_evidence"], confidence, best, independent, details)
+        return out("rejected", ["stale_evidence"])
+    if policy.reject_unlikely_marketing and relevance == "unlikely":
+        return out("rejected", ["not_creator_marketing_activity"] + relevance_reasons)
 
     pending: list[str] = []
     if not ev.brand_active:
@@ -127,10 +168,8 @@ def decide(ev: EventEvidence, policy: EligibilityPolicy, now: datetime) -> Decis
         pending.append("single_source_moderate_signal")
     if best.signal_type in CONTEXT_SIGNALS and policy.context_signals_need_high_confidence and confidence != "high":
         pending.append("context_signal_needs_corroboration")
-    if policy.business_audience_pending and all(m.business_audience for m in meaningful):
-        pending.append("business_audience_only")
     if pending:
-        return Decision("candidate", pending, confidence, best, independent, details)
+        return out("candidate", pending)
     basis = "corroborated" if independent >= 2 else "strong_single_source"
-    return Decision("accepted", [basis, f"{best.signal_type}:{best.brand_role}"], confidence, best, independent,
-                    details)
+    return out("accepted", [basis, f"{best.signal_type}:{best.brand_role}", f"relevance:{relevance}",
+                            f"audience:{audience}"])

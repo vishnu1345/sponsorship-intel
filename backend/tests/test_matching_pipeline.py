@@ -231,7 +231,7 @@ def test_event_intent_persisted_once_per_scoring_version():
     matcher().run(now=NOW + timedelta(hours=1))
     with S() as s:
         rows = s.execute(text("SELECT scoring_version, count(*) FROM event_intent_scores GROUP BY 1")).all()
-    assert rows == [("m15.1", 6)]
+    assert rows == [("m15.2", 6)]
 
 
 # ----------------------------------------------------------------------------------- upserts/states
@@ -320,7 +320,7 @@ def test_profile_change_updates_scores_and_version_recorded():
     matcher().run(now=NOW)
     after = leads_of(w["creator"])
     assert any(float(r["score"]) != before[r["event_id"]] for r in after)
-    assert all(r["scoring_version"] == "m15.1" for r in after)
+    assert all(r["scoring_version"] == "m15.2" for r in after)
 
 
 def test_inactive_or_not_onboarded_creators_skipped():
@@ -347,7 +347,7 @@ def test_matching_run_history_recorded():
         run = s.get(MatchingRun, r.run_id)
         assert run.status == "completed" and run.finished_at and run.duration_ms >= 0
         assert run.creators_selected == 1 and run.leads_created == 3 and run.excluded_ineligible == 3
-        assert run.scoring_version == "m15.1" and run.embedding_version_id == 50 and run.error_summary is None
+        assert run.scoring_version == "m15.2" and run.embedding_version_id == 50 and run.error_summary is None
 
 
 def test_one_creator_failure_does_not_stop_run(monkeypatch):

@@ -14,7 +14,7 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass, field
 
-SCORING_VERSION = "m15.1"  # m15.1: inferred industries/niches weigh less (Phase 15B)
+SCORING_VERSION = "m15.2"  # m15.1: inferred industries/niches weigh less (15B); m15.2: audience fit, rationale (15C)
 
 # ---------------------------------------------------------------------------------------------- signals
 # Base intent per signal type (0-100): strength of the OBSERVABLE marketing / creator-collaboration signal.
@@ -138,6 +138,11 @@ class CompatibilityConfig:
     niche_hierarchical: float = 0.6   # one is an ancestor of the other in the taxonomy
     keyword_saturation: int = 3       # matching this many distinct creator keywords gives the full keyword score
     inferred_industry_factor: float = 0.6  # Phase 15B: automatically inferred industry -> mapping weight x this
+    # Phase 15C: an opportunity needs a SPECIFIC reason for this creator, not only a broad category overlap:
+    # a niche/keyword match, semantic relevance >= this (0-100 scale), or a curated (not inferred) industry
+    # mapped to the creator's category with weight >= rationale_min_category_weight.
+    rationale_min_semantic: float = 45.0
+    rationale_min_category_weight: float = 0.8
 
 
 @dataclass(frozen=True)
@@ -204,6 +209,8 @@ def validate(cfg: ScoringConfig) -> None:
             raise ValueError(f"{name} weights must be nonnegative and sum to 1 (got {weights})")
     if not 0 <= c.event_similarity_share <= 1:
         raise ValueError("event_similarity_share must be in [0, 1]")
+    if not 0 <= c.rationale_min_semantic <= 100 or not 0 <= c.rationale_min_category_weight <= 1:
+        raise ValueError("rationale thresholds out of range")
     if not 0 <= c.inferred_industry_factor <= 1:
         raise ValueError("inferred_industry_factor must be in [0, 1]")
     if not -1 <= c.cosine_low < c.cosine_high <= 1:

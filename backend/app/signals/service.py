@@ -38,7 +38,9 @@ from app.processing.service import PROCESSING_LOCK_KEY
 from app.signals import llm as signal_llm
 from app.signals.config import SignalSettings
 from app.signals.eligibility import Decision, EventEvidence, MemberEvidence, decide
-from app.signals.rules import BrandForms, Classification, classify, input_hash, resolve_article_roles
+from app.signals.rules import (
+    BrandForms, Classification, Pattern, assess, classify, input_hash, resolve_article_roles,
+)
 
 logger = logging.getLogger("app.signals")
 
@@ -189,8 +191,11 @@ class SignalService:
     def _classify_article(self, article_id: uuid.UUID, report: SignalCycleReport) -> None:
         with self.sessions() as s:
             art = s.execute(text("""
-                SELECT a.title, a.summary, a.published_at, src.name AS source FROM articles a
-                JOIN sources src ON src.id = a.source_id WHERE a.id = :a"""), {"a": article_id}).one()
+                SELECT a.title, a.summary, a.published_at, src.name AS source, c.text AS content,
+                       c.content_hash FROM articles a
+                JOIN sources src ON src.id = a.source_id
+                LEFT JOIN article_contents c ON c.article_id = a.id AND c.status = 'fetched'
+                WHERE a.id = :a"""), {"a": article_id}).one()
             rows = s.execute(text("SELECT id, brand_id, needs_classification, signal_type, strength, brand_role, "
                                   "quote, features FROM article_signals WHERE article_id = :a"),
                              {"a": article_id}).all()
@@ -208,9 +213,9 @@ class SignalService:
                 continue
             others = [forms[o] for o in brand_ids if o != bid and o in forms]
             hashes[bid] = input_hash(art.title, art.summary, forms[bid], others, art.source, art.published_at,
-                                     self.version)
+                                     self.version, art.content_hash)
             results[bid] = classify(art.title, art.summary, forms[bid], others, source_name=art.source,
-                                    published_at=art.published_at, mention_spans=spans.get(bid))
+                                    published_at=art.published_at, mention_spans=spans.get(bid), content=art.content)
         resolve_article_roles(results)
         retry_llm = False
         for bid, c in results.items():
@@ -229,13 +234,20 @@ class SignalService:
                     c.quote, c.quote_field, c.quote_start = state["quote"], state["quote_field"], state["quote_start"]
                     c.explicit_open_call = state["explicit_open_call"]
                     c.reasons = [f"{c.signal_type}:llm"]
+                    audience, relevance, cues = assess(art.title, art.summary, art.content, c.quote or "",
+                                                       Pattern(c.signal_type, "llm", None), c.explicit_open_call)
+                    c.features.update({"audience": audience, "marketing_relevance": relevance,
+                                       "relevance_cues": cues})
         with self.sessions() as s, s.begin():
             for r in rows:
                 c = results.get(r.brand_id)
                 if c is None:
                     continue
-                changed = (r.signal_type, r.strength, r.brand_role, r.quote) != \
-                          (c.signal_type, c.strength, c.brand_role, c.quote)
+                prev = r.features or {}
+                changed = (r.signal_type, r.strength, r.brand_role, r.quote, prev.get("audience"),
+                           prev.get("marketing_relevance")) != \
+                          (c.signal_type, c.strength, c.brand_role, c.quote, c.features.get("audience"),
+                           c.features.get("marketing_relevance"))
                 s.execute(text("""
                     UPDATE article_signals SET signal_type = :st, signal_subtype = :sub, strength = :strength,
                         brand_role = :role, method = :method, explicit_open_call = :open, quote = :quote,
@@ -380,7 +392,8 @@ class SignalService:
             try:
                 with self.sessions() as s, s.begin():
                     event = s.execute(text("""SELECT id, brand_id, status, review_source, signal_type, decision_reasons,
-                                                     evidence_confidence, policy_version, event_date_source
+                                                     evidence_confidence, policy_version, event_date_source,
+                                                     audience, marketing_relevance
                                               FROM events WHERE id = :e AND needs_evaluation
                                               FOR UPDATE SKIP LOCKED"""), {"e": event_id}).first()
                     if event is None or event.review_source in ("manual", "discovery_candidate"):
@@ -402,8 +415,8 @@ class SignalService:
             SELECT a.id, a.published_at, a.title, a.source_id, x.id IS NOT NULL AS linked,
                    COALESCE(NOT x.needs_classification AND x.classified_at IS NOT NULL, false) AS classified,
                    x.signal_type, x.strength, x.brand_role, x.method, x.quote, x.quote_field, x.explicit_open_call,
-                   x.event_date, x.expires_at, x.reasons,
-                   COALESCE((x.features->>'business_audience')::boolean, false) AS b2b
+                   x.event_date, x.expires_at, x.reasons, x.features->>'audience' AS audience,
+                   x.features->>'marketing_relevance' AS relevance, x.features->'relevance_cues' AS cues
             FROM event_articles ea JOIN articles a ON a.id = ea.article_id
             LEFT JOIN article_signals x ON x.article_id = ea.article_id AND x.brand_id = ea.brand_id
             WHERE ea.event_id = :e
@@ -416,7 +429,7 @@ class SignalService:
             r.signal_type, r.strength or "none", r.brand_role or "incidental", r.method or "rule", r.quote,
             r.quote_field, bool(r.explicit_open_call),
             bool(pattern and (pattern.search(r.quote or "") or pattern.search(r.title or ""))),
-            r.event_date, r.expires_at, tuple(r.reasons or ()), bool(r.b2b)) for r in rows)
+            r.event_date, r.expires_at, tuple(r.reasons or ()), r.audience, r.relevance, r.cues or {}) for r in rows)
         return EventEvidence(event_id, brand.is_active, brand.verification_state == "provisional",
                              tuple(self._identity_conflicts(s, brand_id, brand.name, [r.id for r in rows])), members)
 
@@ -441,18 +454,22 @@ class SignalService:
         best = d.best
         signal = best.signal_type if best else event.signal_type
         reasons = d.reasons
-        changed = (event.status, event.decision_reasons, event.evidence_confidence, event.policy_version) != \
-                  (d.status, reasons, d.confidence, self.policy.version) or event.review_source != "auto_policy"
+        changed = (event.status, event.decision_reasons, event.evidence_confidence, event.policy_version,
+                   event.audience, event.marketing_relevance) != \
+                  (d.status, reasons, d.confidence, self.policy.version, d.audience, d.marketing_relevance) \
+            or event.review_source != "auto_policy"
         params = {"e": event.id, "st": d.status, "sig": signal, "conf": d.confidence, "reasons": json.dumps(reasons),
                   "pv": self.policy.version, "fact": best.quote if best else None,
                   "role": best.brand_role if best else None, "method": best.method if best else None,
                   "open": bool(best and best.explicit_open_call), "now": now,
                   "notes": f"automatic decision (policy {self.policy.version})",
-                  "ed": best.event_date if best else None, "ex": best.expires_at if best else None}
+                  "ed": best.event_date if best else None, "ex": best.expires_at if best else None,
+                  "aud": d.audience, "rel": d.marketing_relevance, "relr": json.dumps(d.relevance_reasons)}
         s.execute(text("""
             UPDATE events SET status = :st, signal_type = COALESCE(:sig, signal_type), evidence_confidence = :conf,
                 decision_reasons = CAST(:reasons AS jsonb), policy_version = :pv, observed_fact = :fact,
                 brand_role = :role, classification_method = :method, explicit_open_call = :open,
+                audience = :aud, marketing_relevance = :rel, relevance_reasons = CAST(:relr AS jsonb),
                 review_source = 'auto_policy', needs_evaluation = false, evaluated_at = :now,
                 reviewed_at = CASE WHEN :st = 'accepted' THEN COALESCE(reviewed_at, :now) ELSE reviewed_at END,
                 review_notes = :notes,

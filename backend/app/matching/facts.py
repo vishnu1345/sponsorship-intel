@@ -83,7 +83,8 @@ def load_event_facts(s: Session, event_ids: list[uuid.UUID] | None = None, *,
         SELECT e.id, e.brand_id, b.name, b.is_active, b.canonical_domain, e.status, e.origin, e.signal_type, e.name,
                e.description, e.first_seen_at, e.event_date, e.event_date_source, e.expires_at,
                e.creator_collaboration_confirmed, e.has_unresolved_information, e.min_audience_size,
-               e.observed_fact, e.explicit_open_call, e.evidence_confidence, e.review_source, b.verification_state
+               e.observed_fact, e.explicit_open_call, e.evidence_confidence, e.review_source, b.verification_state,
+               e.audience, e.marketing_relevance
         FROM events e JOIN brands b ON b.id = e.brand_id WHERE {' AND '.join(where)} ORDER BY e.id"""), params).all()
     if not events:
         return {}
@@ -111,6 +112,8 @@ def load_event_facts(s: Session, event_ids: list[uuid.UUID] | None = None, *,
         niches[bid].add(nid)
         if method == "auto_inferred":
             inferred_niches[bid].add(nid)
+    labels = dict(s.execute(text("""SELECT key, label FROM brand_taxonomy_terms
+                                     WHERE classification_type = 'industry' AND is_active""")).all())
     names: dict = defaultdict(set)
     for bid, n in s.execute(text("""SELECT id, normalized_name FROM brands WHERE id = ANY(CAST(:b AS uuid[]))
                                     UNION ALL SELECT brand_id, normalized_alias FROM brand_aliases
@@ -158,7 +161,8 @@ def load_event_facts(s: Session, event_ids: list[uuid.UUID] | None = None, *,
 
     out = {}
     for (eid, bid, bname, bactive, _domain, status, origin, signal, name, desc, first_seen, event_date, date_source,
-         expires, confirmed, unresolved, min_aud, observed, open_call, confidence, review_source, verification) in events:
+         expires, confirmed, unresolved, min_aud, observed, open_call, confidence, review_source, verification,
+         audience, relevance) in events:
         items = tuple(sorted(evidence[eid].values(), key=lambda i: (i.published_at is None, i.published_at, str(i.ref_id))))
         out[eid] = EventFacts(eid, bid, bname, bactive, dict(industries[bid]), frozenset(niches[bid]), status, origin,
                               signal, name, desc, tuple(reviewed[eid]), first_seen, event_date, date_source, expires,
@@ -166,8 +170,22 @@ def load_event_facts(s: Session, event_ids: list[uuid.UUID] | None = None, *,
                               observed_fact=observed, explicit_open_call=bool(open_call), evidence_confidence=confidence,
                               review_source=review_source, brand_provisional=verification == "provisional",
                               inferred_industries=frozenset(inferred_industries[bid] & set(industries[bid])),
-                              inferred_niche_ids=frozenset(inferred_niches[bid]))
+                              inferred_niche_ids=frozenset(inferred_niches[bid]),
+                              audience=audience, marketing_relevance=relevance,
+                              context_industries=_context_industries(bname, name, desc, observed, items, labels))
     return out
+
+
+def _context_industries(brand: str, title: str, desc: str | None, observed: str | None, items, labels) -> dict:
+    """Industry indicated by the event's own evidence text (same deterministic rules as brand enrichment, without
+    the brand-name boost). Empty when the rules are not decisive."""
+    from app.brand_discovery.enrich import infer_industry
+
+    texts = [title or "", desc or "", observed or ""] + [f"{i.title or ''} {i.text or ''}" for i in items[:5]]
+    inf, _ = infer_industry("", texts)
+    if inf is None or inf.value not in labels:
+        return {}
+    return {inf.value: labels[inf.value]}
 
 
 def select_creators(s: Session, creator_ids: list[uuid.UUID] | None = None) -> list[uuid.UUID]:
@@ -181,10 +199,11 @@ def select_creators(s: Session, creator_ids: list[uuid.UUID] | None = None) -> l
 
 def load_creator_facts(s: Session, creator_ids: list[uuid.UUID]) -> dict[uuid.UUID, CreatorFacts]:
     rows = s.execute(text("""
-        SELECT cp.id, cp.categories, cp.keywords, cp.audience_size,
+        SELECT cp.id, cp.categories, cp.keywords, cp.audience_size, cp.content_description,
                COALESCE((SELECT array_agg(cn.niche_id) FROM creator_niches cn JOIN niches n ON n.id = cn.niche_id
                          WHERE cn.creator_profile_id = cp.id AND n.is_active), '{}')
         FROM creator_profiles cp WHERE cp.id = ANY(CAST(:ids AS uuid[]))"""), {"ids": [str(i) for i in creator_ids]}).all()
     names = dict(s.execute(text("SELECT id, name FROM niches")).all())
-    return {cid: CreatorFacts(cid, tuple(cats), tuple(kws or ()), frozenset(nids), {n: names[n] for n in nids}, aud)
-            for cid, cats, kws, aud, nids in rows}
+    return {cid: CreatorFacts(cid, tuple(cats), tuple(kws or ()), frozenset(nids), {n: names[n] for n in nids}, aud,
+                              content_description=desc)
+            for cid, cats, kws, aud, desc, nids in rows}

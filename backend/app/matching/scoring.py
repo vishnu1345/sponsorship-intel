@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import math
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -68,6 +69,10 @@ class EventFacts:
     brand_provisional: bool = False              # auto-registered brand identity (Phase 15A)
     inferred_industries: frozenset[str] = frozenset()      # industry keys inferred automatically, not curated
     inferred_niche_ids: frozenset[uuid.UUID] = frozenset()  # niches inferred automatically, not curated
+    # Phase 15C: who the activity is for and whether it is creator-marketing activity (signals.rules.assess)
+    audience: str | None = None                  # consumer | business | mixed | unknown
+    marketing_relevance: str | None = None       # direct | plausible | unlikely
+    context_industries: dict[str, str] = field(default_factory=dict)  # inferred from THIS event's text (key->label)
 
 
 @dataclass(frozen=True)
@@ -78,6 +83,21 @@ class CreatorFacts:
     niche_ids: frozenset[uuid.UUID]
     niche_names: dict[uuid.UUID, str]
     audience_size: int                          # SELF-REPORTED; only used against an explicit brand requirement
+    content_description: str | None = None      # creator's own description of their content (matching only)
+
+
+_BUSINESS_AUDIENCE = re.compile(
+    r"\b(?:b2b|business(?:es)?|entrepreneur\w*|startups?|founders?|marketing|marketers?|advertising|branding|"
+    r"saas|enterprise|careers?|productivity|leadership|management|sales|linkedin|agency|agencies|smes?|msmes?|"
+    r"fintech|investing|tech\s+reviews?|developers?|coding|ai\s+tools?)\b")
+
+
+def serves_business_audience(creator: CreatorFacts) -> tuple[bool, list[str]]:
+    """Whether the creator's own profile (keywords, niches, content description) addresses a professional /
+    business audience. Business-audience opportunities (tools for marketers, enterprise products) fit them."""
+    texts = list(creator.keywords) + list(creator.niche_names.values()) + [creator.content_description or ""]
+    hits = sorted({m.group(0) for t in texts for m in _BUSINESS_AUDIENCE.finditer(normalize_name(t))})
+    return bool(hits), hits[:5]
 
 
 @dataclass(frozen=True)
@@ -248,19 +268,27 @@ def compatibility_score(creator: CreatorFacts, ev: EventFacts, sims: Similaritie
     c = cfg.compatibility
     features: dict[str, dict] = {}
 
-    # 1. category -> industry (centralized map; exact relation, independent of embeddings)
-    if ev.brand_industries:
+    # 1. category -> industry (centralized map; exact relation, independent of embeddings).
+    # Phase 15C: when the brand's industries are all inferred (or absent) and this event's own text indicates an
+    # industry, the event context is used instead: what THIS activity is about outweighs a guessed brand-level
+    # label (a technology launch by a brand once mis-labelled 'education'). Context industries stay 'inferred'.
+    industries, inferred, source = ev.brand_industries, set(ev.inferred_industries), "brand"
+    if ev.context_industries and (not industries or set(industries) <= inferred):
+        industries, inferred, source = ev.context_industries, set(ev.context_industries), "event_context"
+    if industries:
         best = (0.0, None, None, 0.0)
         for cat in sorted(creator.categories):
-            for ind in sorted(ev.brand_industries):
+            for ind in sorted(industries):
                 w = cfg.category_industry_map.get(cat, {}).get(ind, 0.0)
                 # an automatically inferred industry counts less than a curated one (it may be wrong)
-                eff = w * (c.inferred_industry_factor if ind in ev.inferred_industries else 1.0)
+                eff = w * (c.inferred_industry_factor if ind in inferred else 1.0)
                 if eff > best[0]:
                     best = (eff, cat, ind, w)
         features["category"] = {"available": True, "value": _r(best[0] * 100), "mapping_weight": best[3],
                                 "creator_category": best[1], "brand_industry": best[2],
-                                "industry_inferred": best[2] in ev.inferred_industries}
+                                "industry_inferred": best[2] in inferred, "industry_source": source,
+                                # an inferred brand industry independently indicated by this event's own text
+                                "context_agrees": best[2] in ev.context_industries and best[2] in ev.brand_industries}
     else:
         features["category"] = {"available": False, "reason": "the brand has no industry classification"}
 
@@ -379,6 +407,7 @@ def evaluate(creator: CreatorFacts, ev: EventFacts, sims: Similarities, taxonomy
         reasons.append("below_min_compatibility")
     if ev.min_audience_size is not None and creator.audience_size < ev.min_audience_size:
         reasons.append("audience_requirement_not_met")
+    reasons += fit_reasons(creator, ev, compat, cfg)
     contributions = {"intent": _r(r.intent_weight * intent.score), "compatibility": _r(r.compatibility_weight * compat.score),
                      "freshness": _r(r.freshness_weight * fresh.score)}
     score = _r(sum(contributions.values()))
@@ -399,6 +428,37 @@ def evaluate(creator: CreatorFacts, ev: EventFacts, sims: Similarities, taxonomy
     }
     return Evaluation(ev.event_id, ev.brand_id, intent, compat, fresh, score, tier, eligible, reasons,
                       explanations, breakdown)
+
+
+def has_rationale(compat: CompatibilityResult, cfg: ScoringConfig) -> tuple[bool, str | None]:
+    """A specific, evidence-backed reason this creator fits (Phase 15C), not only a broad category overlap."""
+    c, f = cfg.compatibility, compat.features
+    nk = f.get("niche_keyword", {})
+    if nk.get("available") and nk.get("value", 0) > 0:
+        return True, "niche_or_keyword"
+    sem = f.get("semantic", {})
+    if sem.get("available") and sem.get("value", 0) >= c.rationale_min_semantic:
+        return True, "semantic_relevance"
+    cat = f.get("category", {})
+    strong_map = (cat.get("mapping_weight") or 0) >= c.rationale_min_category_weight
+    if cat.get("available") and not cat.get("industry_inferred") and strong_map:
+        return True, "curated_industry_fit"
+    if cat.get("available") and cat.get("context_agrees") and strong_map:
+        return True, "corroborated_industry_fit"  # brand enrichment and the event text agree independently
+    return False, None
+
+
+def fit_reasons(creator: CreatorFacts, ev: EventFacts, compat: CompatibilityResult, cfg: ScoringConfig) -> list[str]:
+    """Creator-specific exclusions added in m15.2. Manually reviewed events keep the reviewer's judgement on
+    relevance, but still need audience fit and a rationale."""
+    out = []
+    if ev.marketing_relevance == "unlikely" and ev.review_source != "manual":
+        out.append("not_creator_marketing_activity")
+    if ev.audience == "business" and not serves_business_audience(creator)[0]:
+        out.append("audience_mismatch_business")
+    if not has_rationale(compat, cfg)[0] and compat.score >= cfg.ranking.min_compatibility:
+        out.append("broad_category_only")
+    return out
 
 
 # ------------------------------------------------------------------------------------- explanations

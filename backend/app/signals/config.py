@@ -29,13 +29,14 @@ class EligibilityPolicy:
     max_evidence_age_days: int = 45
     # Provisional (auto-registered) brands must be named in the supporting quote or title.
     provisional_requires_named_brand: bool = True
-    # Activities aimed at businesses (tools for brands, marketers, enterprises) wait for review.
-    business_audience_pending: bool = True
+    # Phase 15C: operational / industrial / corporate-finance activity (rules.assess -> 'unlikely') is rejected as
+    # not creator-marketing activity. Business-audience activity is NOT held back: matching checks audience fit.
+    reject_unlikely_marketing: bool = True
 
     @property
     def version(self) -> str:
         payload = json.dumps(asdict(self) | {"ruleset": RULESET}, sort_keys=True)
-        return f"sp1-{hashlib.sha256(payload.encode()).hexdigest()[:10]}"
+        return f"sp2-{hashlib.sha256(payload.encode()).hexdigest()[:10]}"
 
     def as_dict(self) -> dict:
         return asdict(self) | {"ruleset": RULESET, "version": self.version}
