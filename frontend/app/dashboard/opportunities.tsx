@@ -185,7 +185,7 @@ function OpportunityCard({ lead, onFeedback, onRead }: {
   const date = referenceDateText(lead.freshness);
   const reason = conciseReason(lead.reasons);
   return (
-    <li className={`opp-card kind-${lead.opportunity_kind}${lead.read ? "" : " unread"}`} data-testid="opportunity-card">
+    <li className={`opp-card glow kind-${lead.opportunity_kind}${lead.read ? "" : " unread"}`} data-testid="opportunity-card">
       <div className="opp-top">
         <BrandLogo name={lead.brand.name} url={lead.brand.logo_url} />
         <div className="opp-title">

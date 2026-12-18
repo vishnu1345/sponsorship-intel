@@ -141,3 +141,70 @@ body .seg-btn.on { background: linear-gradient(135deg, var(--saffron), var(--saf
   .ring { animation: none; } .spotlight, .metric, .opp-card, .shell-nav a, .chip { transition: none; }
   body button:hover:not(:disabled), .spotlight:hover, .metric:hover, .opp-card:hover { transform: none; }
 }
+
+/* ---- Phase 14c: louder, Gen Z-leaning layer (colour, glass, glow, playful type) ---- */
+:root { --hot: #ff3d9a; --volt: #c6ff3d; --electric: #7a5cff; --ink: #0d0a1f; }
+@media (prefers-color-scheme: dark) { :root { --background: #0d0a1f; --surface: #181233cc; --surface-2: #251c4d; --line: #c9b8ff2e; } }
+@media (prefers-color-scheme: light) { :root { --surface: #ffffffcc; } }
+
+/* slow drifting colour mesh behind everything */
+body::before { content: ""; position: fixed; inset: -20%; z-index: -1; pointer-events: none; filter: blur(60px); opacity: 0.55;
+  background: radial-gradient(40% 40% at 20% 25%, var(--electric), transparent 70%), radial-gradient(35% 35% at 80% 20%, var(--hot), transparent 70%), radial-gradient(40% 40% at 60% 85%, var(--saffron), transparent 70%);
+  animation: mesh 28s ease-in-out infinite alternate; }
+@keyframes mesh { to { transform: translate3d(-4%, 3%, 0) rotate(6deg) scale(1.08); } }
+@media (prefers-color-scheme: light) { body::before { opacity: 0.28; } }
+
+/* glass surfaces */
+.hero, .metric, .opp-card, .panel, .profile-card, .empty-state, .auth-shell .auth-form, .table-wrap, .menu { backdrop-filter: blur(14px) saturate(1.3); }
+
+/* cursor-follow glow on .glow cards */
+.glow { position: relative; isolation: isolate; }
+.glow::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1; opacity: 0; transition: opacity 0.2s;
+  background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 50%), #ff3d9a2e, #7a5cff1f 45%, transparent 70%); }
+.glow:hover::after { opacity: 1; }
+
+/* big, loud headline */
+.hero h1 { font-size: clamp(2rem, 1.3rem + 3vw, 3.6rem); font-weight: 900; letter-spacing: -0.04em; line-height: 1.02;
+  background: linear-gradient(100deg, var(--foreground) 30%, var(--hot) 70%, var(--saffron)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.hero-sub { font-size: 1.2rem; font-weight: 600; }
+.metric-value { font-size: 3rem; font-weight: 900; background: linear-gradient(135deg, var(--foreground), var(--bar)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.metric-0 { --bar: var(--electric); } .metric-1 { --bar: var(--saffron); } .metric-2 { --bar: var(--hot); } .metric-3 { --bar: #2fe0a0; }
+.metric::before { height: 5px; }
+.metric:hover { transform: translateY(-4px) rotate(-0.4deg); }
+
+/* sticker-style badges */
+.kind-badge, .badge, .tier { border-radius: 999px; padding: 0.15rem 0.6rem; font-weight: 800; }
+.kind-badge.kind-explicit_collaboration { background: var(--volt); color: #1a2600; }
+.kind-badge.kind-potential { background: var(--saffron); color: var(--on-saffron); }
+.kind-badge.kind-brand_intelligence { background: var(--electric); color: #fff; }
+.tier-high { background: linear-gradient(135deg, var(--hot), var(--saffron)); color: #fff; }
+.tier-medium { background: var(--electric); color: #fff; } .tier-low { background: var(--surface-2); color: var(--muted); }
+.tag { border-radius: 999px; }
+
+/* neon score ring */
+.ring-high { --c: var(--hot); box-shadow: 0 0 22px #ff3d9a66, 0 0 2px #ff3d9a; background: conic-gradient(var(--hot), var(--saffron) calc(var(--p) * 1%), var(--line) 0); }
+.ring-medium { --c: var(--electric); background: conic-gradient(var(--electric), #19d4ff calc(var(--p) * 1%), var(--line) 0); }
+.ring-value { font-weight: 900; }
+
+/* buttons: pop and press */
+body button, body .button-link { border-radius: 999px; background: linear-gradient(135deg, var(--hot), var(--saffron)); color: #fff; box-shadow: 0 6px 18px #ff3d9a44; }
+body button:hover:not(:disabled), body .button-link:hover { transform: translateY(-2px) scale(1.03); box-shadow: 0 10px 26px #ff3d9a66; }
+body button:active:not(:disabled) { transform: scale(0.96); }
+body button.secondary, body .icon-btn, body .account-btn, body .menu-btn { color: var(--foreground); background: transparent; box-shadow: none; }
+body .seg-btn.on { background: linear-gradient(135deg, var(--hot), var(--saffron)); color: #fff; }
+.spot-go { background: linear-gradient(135deg, var(--hot), var(--saffron)); color: #fff; }
+.page-btn.current { background: linear-gradient(135deg, var(--hot), var(--saffron)); color: #fff; }
+.brand-mark { background: linear-gradient(90deg, var(--hot), var(--saffron), var(--electric)); -webkit-background-clip: text; background-clip: text; }
+.shell-nav a.active { box-shadow: inset 3px 0 0 var(--hot); background: linear-gradient(90deg, #ff3d9a22, transparent); }
+.opp-card.unread { background: linear-gradient(90deg, #ff3d9a1f, var(--surface) 35%); }
+.dot { background: var(--hot); box-shadow: 0 0 10px var(--hot); }
+::selection { background: var(--hot); color: #fff; }
+a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline-color: var(--volt); }
+
+/* auth panel: bigger, louder */
+.auth-aside h2 { font-size: clamp(2rem, 1.2rem + 3vw, 3.4rem); font-weight: 900; letter-spacing: -0.04em; line-height: 1.02; max-width: 14ch;
+  background: linear-gradient(100deg, #fff 40%, var(--hot) 80%, var(--saffron)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.auth-points li { border-left-color: var(--hot); }
+.auth-logo { color: var(--volt); }
+
+@media (prefers-reduced-motion: reduce) { body::before { animation: none; } .metric:hover { transform: none; } }

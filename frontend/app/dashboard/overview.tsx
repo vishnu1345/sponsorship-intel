@@ -45,12 +45,12 @@ export default function Overview() {
           <p className="hero-sub">
             {m.new_this_week > 0
               ? `${m.new_this_week} new ${m.new_this_week === 1 ? "brand opportunity" : "brand opportunities"} matched you this week${m.high_scoring ? `, ${m.high_scoring} scoring ${data.high_score_threshold}+` : ""}.`
-              : "No new matches yet. We re-check brand news every day."}
+              : "Nothing new yet. We check brand news every day, so check back soon."}
           </p>
           <p className="hint">Your own numbers, computed from your opportunities and the notes you record. Nothing here is estimated.</p>
         </div>
         {spot ? (
-          <Link href={`/dashboard/opportunities/${spot.id}`} className="spotlight" aria-label={`Best match: ${spot.event.title}`}>
+          <Link href={`/dashboard/opportunities/${spot.id}`} className="spotlight glow" aria-label={`Best match: ${spot.event.title}`}>
             <ScoreRing score={spot.score} tier={spot.tier} size={84} />
             <span className="spot-body">
               <span className="spot-kicker">Your best match right now</span>
@@ -64,7 +64,7 @@ export default function Overview() {
 
       <section aria-label="Key numbers" className="metric-grid">
         {METRIC_ORDER.map(({ key, label }, i) => (
-          <div key={key} className={`metric metric-${i}`} data-testid={`metric-${key}`}>
+          <div key={key} className={`metric glow metric-${i}`} data-testid={`metric-${key}`}>
             <p className="metric-value"><CountUp value={m[key]} /></p>
             <p className="metric-label">{label}</p>
             <p className="metric-def">{data.definitions[key]}</p>
