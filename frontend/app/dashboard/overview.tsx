@@ -3,15 +3,17 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
-import { BrandLogo, EmptyState, ErrorState, PageHeader, Skeleton } from "@/components/ui";
-import { ApiError, apiFetch } from "@/lib/api";
+import { BrandLogo, CountUp, EmptyState, ErrorState, ScoreRing, Skeleton, greeting } from "@/components/ui";
+import { ApiError, apiFetch, type Profile } from "@/lib/api";
 import { useApp } from "@/lib/app-context";
+import { useFetch } from "@/lib/use-fetch";
 import { METRIC_ORDER, type DashboardData } from "@/lib/dashboard";
-import { formatDate, formatScore, signalLabel } from "@/lib/leads";
+import { formatDate, signalLabel } from "@/lib/leads";
 import { whenText } from "@/lib/notifications";
 
 export default function Overview() {
   const { onUnauthorized } = useApp();
+  const profile = useFetch<Profile>("/users/profile").data;
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
@@ -29,19 +31,41 @@ export default function Overview() {
     return () => { cancelled = true; };
   }, [tick, onUnauthorized]);
 
-  if (error) return <><PageHeader title="Overview" /><ErrorState message={error} onRetry={load} /></>;
-  if (!data) return <><PageHeader title="Overview" /><Skeleton lines={6} label="Loading your dashboard" /></>;
+  if (error) return <><h1>Overview</h1><ErrorState message={error} onRetry={load} /></>;
+  if (!data) return <><h1>Overview</h1><Skeleton lines={6} label="Loading your dashboard" /></>;
 
   const m = data.metrics;
+  const spot = data.top_opportunities[0] ?? null;
   const stages = Object.entries(data.crm.by_stage).filter(([, n]) => n > 0);
   return (
     <>
-      <PageHeader title="Overview" subtitle="Your own numbers, computed from your opportunities and the notes you record. Nothing here is estimated." />
+      <section className="hero" aria-labelledby="hero-h">
+        <div className="hero-copy">
+          <h1 id="hero-h">{greeting()}{profile ? `, ${profile.display_name.split(" ")[0]}` : ""}.</h1>
+          <p className="hero-sub">
+            {m.new_this_week > 0
+              ? `${m.new_this_week} new ${m.new_this_week === 1 ? "brand opportunity" : "brand opportunities"} matched you this week${m.high_scoring ? `, ${m.high_scoring} scoring ${data.high_score_threshold}+` : ""}.`
+              : "No new matches yet. We re-check brand news every day."}
+          </p>
+          <p className="hint">Your own numbers, computed from your opportunities and the notes you record. Nothing here is estimated.</p>
+        </div>
+        {spot ? (
+          <Link href={`/dashboard/opportunities/${spot.id}`} className="spotlight" aria-label={`Best match: ${spot.event.title}`}>
+            <ScoreRing score={spot.score} tier={spot.tier} size={84} />
+            <span className="spot-body">
+              <span className="spot-kicker">Your best match right now</span>
+              <span className="spot-title">{spot.event.title}</span>
+              <span className="spot-meta"><BrandLogo name={spot.brand.name} url={spot.brand.logo_url} /> {spot.brand.name} · {signalLabel(spot.event.signal_type)}</span>
+            </span>
+            <span className="spot-go" aria-hidden="true">Open</span>
+          </Link>
+        ) : null}
+      </section>
 
       <section aria-label="Key numbers" className="metric-grid">
-        {METRIC_ORDER.map(({ key, label }) => (
-          <div key={key} className="metric" data-testid={`metric-${key}`}>
-            <p className="metric-value">{m[key].toLocaleString("en-IN")}</p>
+        {METRIC_ORDER.map(({ key, label }, i) => (
+          <div key={key} className={`metric metric-${i}`} data-testid={`metric-${key}`}>
+            <p className="metric-value"><CountUp value={m[key]} /></p>
             <p className="metric-label">{label}</p>
             <p className="metric-def">{data.definitions[key]}</p>
           </div>
@@ -63,14 +87,13 @@ export default function Overview() {
             <ul className="compact-list">
               {data.top_opportunities.map((l) => (
                 <li key={l.id}>
-                  <BrandLogo name={l.brand.name} url={l.brand.logo_url} />
+                  <ScoreRing score={l.score} tier={l.tier} size={44} />
                   <div className="compact-main">
                     <Link href={`/dashboard/opportunities/${l.id}`} className="compact-title">
                       {!l.read ? <span className="dot" aria-label="Unread" /> : null} {l.event.title}
                     </Link>
                     <p className="hint">{l.brand.name} · {signalLabel(l.event.signal_type)} · CRM: {l.crm.stage_label}</p>
                   </div>
-                  <span className="compact-score" title={l.score_note}>{formatScore(l.score)}</span>
                 </li>
               ))}
             </ul>

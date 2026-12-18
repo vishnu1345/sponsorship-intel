@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { initials, pageWindow } from "@/lib/dashboard";
 import { safeExternalUrl } from "@/lib/leads";
@@ -65,4 +65,37 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
       {actions ? <div className="page-actions">{actions}</div> : null}
     </div>
   );
+}
+
+/** Animated 0-100 ring. Tier colours: high = saffron, medium = orchid, low = grey. */
+export function ScoreRing({ score, tier, size = 64, label = "ranking score" }: { score: number; tier: string; size?: number; label?: string }) {
+  const pct = Math.max(0, Math.min(100, Math.round(score)));
+  return (
+    <span className={`ring ring-${tier}`} style={{ ["--p" as string]: pct, width: size, height: size }} role="img" aria-label={`${label}: ${pct} out of 100, ${tier}`}>
+      <span className="ring-value" style={{ fontSize: size * 0.3 }}>{pct}</span>
+    </span>
+  );
+}
+
+/** Counts up to `value` once on mount; shows the final value immediately when motion is reduced. */
+export function CountUp({ value, ms = 800 }: { value: number; ms?: number }) {
+  const [shown, setShown] = useState(0);
+  const raf = useRef<number | null>(null);
+  useEffect(() => {
+    const instant = window.matchMedia("(prefers-reduced-motion: reduce)").matches || value === 0;
+    const t0 = performance.now();
+    const step = (t: number) => {
+      const k = instant ? 1 : Math.min(1, (t - t0) / ms);
+      setShown(Math.round(value * (1 - Math.pow(1 - k, 3))));
+      if (k < 1) raf.current = requestAnimationFrame(step);
+    };
+    raf.current = requestAnimationFrame(step);
+    return () => { if (raf.current) cancelAnimationFrame(raf.current); };
+  }, [value, ms]);
+  return <>{shown.toLocaleString("en-IN")}</>;
+}
+
+export function greeting(now = new Date()): string {
+  const h = now.getHours();
+  return h < 5 ? "Working late" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
 }

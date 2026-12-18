@@ -52,3 +52,8 @@ last contact ≥ 14 days ago). `GET /creators/me/relationships` (paginated, `sta
 ## Tests
 Backend: `tests/test_admin.py` (17), `tests/test_dashboard.py` (5). Frontend: `tests/unit/dashboard-admin.test.ts`, `leads.test.ts`;
 Playwright: `e2e/dashboard.spec.ts` plus the updated onboarding/research specs.
+
+## Visual theme (Phase 14b)
+`frontend/app/theme.css` (loaded after `globals.css`) restyles the app: plum/lilac palette with saffron primary actions, light and dark schemes via `prefers-color-scheme`.
+New components in `components/ui.tsx`: `ScoreRing` (animated conic-gradient score, tier colour), `CountUp` (metric count-up), `greeting`. Overview has a greeting hero with a "best match" spotlight; opportunities use status chips instead of the Show dropdown; login/signup have a brand panel.
+Motion: one-time ring fill and count-up, hover/focus feedback only; `prefers-reduced-motion` disables them. No API, auth or data changes.

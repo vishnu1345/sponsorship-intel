@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
-import { BrandLogo, EmptyState, ErrorState, PageHeader, Pager, Skeleton } from "@/components/ui";
+import { BrandLogo, EmptyState, ErrorState, PageHeader, Pager, ScoreRing, Skeleton } from "@/components/ui";
 import { ApiError, apiFetch } from "@/lib/api";
 import { useApp } from "@/lib/app-context";
 import {
@@ -14,7 +14,6 @@ import {
   SIGNAL_LABELS,
   STATUS_LABELS,
   conciseReason,
-  formatScore,
   leadsQuery,
   pageCount,
   referenceDateText,
@@ -100,21 +99,18 @@ export default function Opportunities() {
       />
       <h2 id="opps-heading" className="visually-hidden">Opportunity list</h2>
 
+      <div className="seg" role="group" aria-label="Show opportunities">
+        {([["open", "Active and saved"], ["saved", "Saved"], ["dismissed", "Dismissed"], ["expired", "Expired"], ["all", "All"]] as const).map(([v, label]) => (
+          <button key={v} type="button" className={filters.status === v ? "seg-btn on" : "seg-btn"} aria-pressed={filters.status === v}
+                  onClick={() => update({ status: v })}>{label}</button>
+        ))}
+      </div>
+
       <form className="filters" onSubmit={(e) => { e.preventDefault(); update({ q: searchText }); }} role="search" aria-label="Search and filter opportunities">
         <label className="grow">
           Search
           <input type="search" value={searchText} onChange={(e) => setSearchText(e.target.value)} maxLength={100}
                  placeholder="Brand or event" />
-        </label>
-        <label>
-          Show
-          <select value={filters.status} onChange={(e) => update({ status: e.target.value as LeadFilters["status"] })}>
-            <option value="open">Active and saved</option>
-            <option value="saved">Saved</option>
-            <option value="dismissed">Dismissed</option>
-            <option value="expired">Expired</option>
-            <option value="all">All</option>
-          </select>
         </label>
         <label>
           Signal
@@ -197,8 +193,7 @@ function OpportunityCard({ lead, onFeedback, onRead }: {
           <h3>{!lead.read ? <span className="dot" role="img" aria-label="Unread" /> : null} {lead.event.title}</h3>
         </div>
         <div className="opp-score" title={lead.score_note}>
-          <span className="score-value">{formatScore(lead.score)}</span>
-          <span className="score-label">ranking score</span>
+          <ScoreRing score={lead.score} tier={lead.tier} size={64} />
           <span className={`tier tier-${lead.tier}`}>{lead.tier}</span>
         </div>
       </div>
