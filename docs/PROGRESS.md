@@ -42,6 +42,7 @@ Keep this file short and current: update it whenever a phase lands or a decision
 - Digests: see LIMITATIONS.md (no bounce/complaint handling, tokens never expire, notification/digest rows have no retention policy).
 
 ## Upcoming work (not started; confirm scope before starting)
+- **Phases 15/16 postponed.** Phase 16 (automated brand discovery, single-source events, auto eligibility, agent/search/orchestration) is planned in [PHASE_16_PLAN.md](PHASE_16_PLAN.md); start there.
 - Production hardening: JWT revocation, finer admin roles, production images, egress controls.
 - Terms re-acceptance, matching-profile settings UI.
 - Official Instagram (Meta Business/Creator) integration for verified data.
