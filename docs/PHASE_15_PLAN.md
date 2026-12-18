@@ -1,6 +1,8 @@
-# Phase 16 plan: automated brand discovery to lead pipeline
+# Phase 15 plan: automated brand discovery to lead pipeline
 
-Status: **planned, not started** (Phases 15/16 postponed). Written from a read-only diagnosis on 2026-12-18; nothing below is implemented.
+Renumbered 2026-12-18: this plan was "Phase 15A–C" and is now **Phase 15A–C**; privacy and security hardening moved to
+Phase 16. Status: **15A done** (see [phases/phase-15a-brand-discovery.md](phases/phase-15a-brand-discovery.md));
+15B and 15C planned, not started. Sections 1–2 are the original read-only diagnosis (2026-12-18, before 15A).
 Goal: previously unknown brands and sponsorship opportunities are found, verified and made eligible for creator matching without a
 manually maintained brand registry or per-event approval.
 
@@ -45,7 +47,7 @@ Entity rows carry: article_id, name, normalized_name, entity_type, spacy_label, 
 - Security rules to keep: no paid services, local models only; untrusted external text escaped; SSRF-safe fetch only; tenant isolation; audit sensitive actions; idempotent restart-safe workers (advisory locks, claim tokens).
 
 ## 4. Integration points
-### 16A: brand discovery, verification, enrichment, linking
+### 15A: brand discovery, verification, enrichment, linking (DONE: as built, see the phase doc)
 - New aggregation of `article_entities` (unresolved ORG/PRODUCT) by `normalized_name`: article count, source diversity, context words from title/summary (e.g. "signs", "launches", "ambassador", "campaign"); stoplist/heuristics for noise (acronyms, places, indices, job titles, generic nouns).
 - New table (migration 0014+), e.g. `brand_candidates` (normalized_name, display name, evidence entity ids, article count, status `new|verified|rejected|registered`, score parts, website, verification result, timestamps). Additive only.
 - Verification via SSRF-safe fetch of a candidate website (derive from article links/known-domain lookup; no guessing/probing beyond a single robots-respecting homepage check), name-on-page check, `canonical_domain`.
@@ -53,20 +55,20 @@ Entity rows carry: article_id, name, normalized_name, entity_type, spacy_label, 
 - Linking: (a) incremental: lexicon already reloaded per batch; (b) historical: re-link from stored `article_entities` (SQL/relink job using `BrandLexicon.resolve`) rather than re-running spaCy; then `assign_event`. New admin job kind `relink` (extend `ADMIN_JOB_KINDS` + CHECK constraint, partial unique index already per kind) run by `article-processor`. Must be idempotent and verified by tests.
 - Admin UI: candidate list with approve/reject/override (audited) for the low-confidence band; auto-register above a documented threshold.
 
-### 16B: signal classification, single-source events, auto eligibility
+### 15B: signal classification, single-source events, auto eligibility
 - Classify articles per linked brand into `agents/signals.py: SIGNAL_TYPES` using rules + local model fallback with Pydantic-validated output and quoted evidence (reuse Phase 12 validation pattern); store type, evidence quote/offsets, method, confidence band.
 - Allow single-article events when the signal is strong (explicit campaign/launch/ambassador/collaboration phrase) while keeping the ≥2 rule for weak signals; keep `assign_event` grouping for dedupe.
 - Eligibility policy: auto-set `events.status='accepted'` (`review_notes` = auto policy version, new `origin`/`review_source` field) only when brand is verified/active, evidence quote verified verbatim, signal strong, source reputable; everything else stays `candidate` for manual review. Never auto-set `creator_collaboration_confirmed`. Keep manual override/reject in `matching/review.py` and admin UI; audit.
 - Matching needs no change (reads `accepted`); scoring already uses `signal_type`.
 
-### 16C: agent reliability, sources, search, orchestration
+### 15C: agent reliability, sources, search, orchestration
 - Agent: validate tool args against the run ledger (reject unseen `brand_id`), add tools over `article_entities`/`brand_candidates`, stop on repeated empty results, prefer deterministic pipeline; model needs ≥6-8 GB Docker memory or a larger local model; keep `OLLAMA_NUM_CTX=3072` on 4 GB hosts.
 - Search: deploy SearXNG (compose profile, local/free), set `SEARCH_PROVIDER=searxng`, `SEARXNG_BASE_URL`; results remain leads, never verification.
 - Sources: fix Financial Express (use its RSS feed URL as `source_type='rss'` or add a `news_website` crawler); add more RSS sources via admin console; per-source health in `/admin/sources`.
 - Orchestration: scheduled stages (crawl → process → discover/verify brands → relink → classify → auto-eligibility → match → digest) with job status in `admin_jobs`, backoff, per-stage budgets, and an admin "pipeline health" view (counts at each stage).
 
 ## 5. Dependencies, migration and compatibility risks
-- Order: 16A → 16B → 16C (16B needs registered brands; 16C scales and schedules both). 16A relink job is the first deliverable that makes existing data useful.
+- Order: 15A → 15B → 15C (15B needs registered brands; 15C scales and schedules both). 15A relinking is the first deliverable that makes existing data useful.
 - Migrations additive: new `brand_candidates`, signal/evidence columns on `events`/new table, extend `ck_admin_jobs_kind`; keep `CREATE EXTENSION IF NOT EXISTS vector`. Do not edit applied migrations (latest `0013`).
 - Risks: false-positive auto brands/events (mitigate with stoplists, thresholds, verification, audit + easy deactivate); re-link double-counting (rely on unique constraints, add tests); `PIPELINE_VERSION`/`processing_version` changes would trigger mass re-queue; embedding-version split (112/36) means `--reprocess-stale` re-embeds 112 articles; worker containers must be restarted after code changes (already bit us in Phase 14); small-model NER quality (`en_core_web_sm`, English only); Hindi/regional content unsupported.
 - Existing manual flows (`app.matching.review`, `app.agents.review`, admin console) must keep working; auto-accepted events must be distinguishable and reversible.

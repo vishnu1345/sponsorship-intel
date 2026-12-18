@@ -18,7 +18,8 @@
 | phases/phase-11-digests-notifications.md | Digests, in-app notifications, email outbox/delivery, unsubscribe |
 | phases/phase-13-feedback-outcomes.md | Relevance feedback, outcomes, reasons, private notes, score snapshots |
 | CODEBASE_GUIDE.md | Maintainer map: structure, request path, auth, data flows, workers, how to extend, commands |
-| PHASE_16_PLAN.md | Planned (not started): automated brand discovery → events → leads; diagnosis, integration points, acceptance criteria |
+| PHASE_15_PLAN.md | Phase 15 plan (was 16A–C): 15A done; 15B events/eligibility and 15C agent/sources/orchestration planned |
+| phases/phase-15a-brand-discovery.md | Automatic brand candidates, filtering policy, registration, enrichment, website verification, relinking |
 | phases/phase-14-frontend-admin.md | App shell, creator dashboard, read state, admin role/audit, admin console, async admin jobs |
 | FEEDBACK_LEARNING.md | How feedback could support offline evaluation / tuning later (design notes only) |
 | phases/phase-12-pitch-drafts.md | On-demand pitch drafts: local LLM + template fallback, editing, revisions |

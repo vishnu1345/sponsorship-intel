@@ -95,3 +95,12 @@ _Moved verbatim from the former CLAUDE.md._
     a semantic diff; creators in the `contacted`/`awaiting_reply`/`interested` CRM stages are deliberately not re-notified.
   - **Operations:** no retention for digests/notifications/deliveries; a single poll tick (default 60 s) bounds delivery
     precision; no metrics/alerting beyond logs and the delivery tables; timezone names come from the platform tz database.
+- **Brand discovery (Phase 15A, phase-15a):**
+  - Filtering is deterministic English rules over small-model NER; it favours precision, so many real brands stay
+    `uncertain` until more commercial-context evidence arrives, and some non-brands (agencies, venues, teams) register.
+  - Registration identity is article evidence only; website verification needs a search provider (disabled by default)
+    and only accepts domains whose first label equals the compacted name.
+  - Inferred industries/niches (rules or local LLM) can be wrong and are labelled `inferred`; nothing is verified by them.
+  - Same-name different organizations are kept apart only when the registry or rules see a conflict; ambiguous names wait
+    for an admin decision (no automatic merge).
+

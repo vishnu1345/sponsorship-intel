@@ -78,6 +78,15 @@ docker compose logs -f article-processor
 docker compose exec backend pytest -v tests/test_processing_*.py tests/test_article_processor_worker.py
 docker compose exec article-processor env RUN_MODEL_TESTS=1 pytest -v tests/test_processing_models.py   # real models
 
+# Brand discovery (see phase-15a): runs automatically after each article-processor cycle
+docker compose exec article-processor python -m app.brand_discovery status
+docker compose exec article-processor python -m app.brand_discovery candidates --status uncertain --limit 20
+docker compose exec article-processor python -m app.brand_discovery show "Brand Name"
+docker compose exec article-processor python -m app.brand_discovery preview --limit 50   # dry run, no writes
+docker compose exec article-processor python -m app.brand_discovery run [--reconsider]
+docker compose exec backend pytest -q tests/test_brand_discovery.py
+docker compose exec article-processor python -m tests.brand_discovery_live_check   # isolated <db>_bd_live_test, real models
+
 # Discovery agent (see "Phase 7"; manual only)
 docker compose --profile llm up -d ollama && docker compose exec ollama ollama pull qwen3:1.7b
 docker compose --profile agent run --rm discovery-agent                         # one bounded run

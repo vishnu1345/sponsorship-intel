@@ -1,7 +1,7 @@
 # Codebase guide
 
 A map for maintaining the project. Details live in the linked docs; this page says where things are and how they connect.
-**Implemented** = in the repo and tested. **Planned** = only in docs (see [PHASE_16_PLAN.md](PHASE_16_PLAN.md)). Paths are relative to `sponsorship-intel/`.
+**Implemented** = in the repo and tested. **Planned** = only in docs (see [PHASE_15_PLAN.md](PHASE_15_PLAN.md)). Paths are relative to `sponsorship-intel/`.
 
 ## 1. Repository layout
 | Path | Responsibility |

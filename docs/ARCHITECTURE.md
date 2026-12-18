@@ -144,10 +144,15 @@ Copy `.env.example` → `.env` (git-ignored). Compose refuses to start if the DB
 | `NOTIFICATIONS_RATE_LIMIT_MAX` / `NOTIFICATIONS_RATE_LIMIT_WINDOW_SECONDS` | backend | `120` / `60` | Notification/digest API per user; `0` disables. |
 | `E2E_BACKEND_HOST_PORT` / `E2E_FRONTEND_HOST_PORT` | compose (profile `e2e`) | `8100` / `3100` | Synthetic research e2e stack (`<POSTGRES_DB>_e2e_test`). |
 | `LLM_PROVIDER` | discovery-agent | `ollama` | `ollama` or `mock` (fixed smoke-test policy). No paid/cloud LLM APIs. |
-| `JOB_POLL_SECONDS` | rss-worker, matching-worker | `5` | How often the worker loop checks the `admin_jobs` queue (clamped 1–60). |
-| `OLLAMA_BASE_URL` / `OLLAMA_MODEL` / `OLLAMA_NUM_CTX` | discovery-agent | `http://ollama:11434` / `qwen3:1.7b` / `8192` | Operator configuration, never model input. |
+| `JOB_POLL_SECONDS` | rss-worker, matching-worker, article-processor | `5` | How often the worker loop checks the `admin_jobs` queue (clamped 1–60). |
+| `OLLAMA_BASE_URL` / `OLLAMA_MODEL` / `OLLAMA_NUM_CTX` | discovery-agent (base URL/model also article-processor) | `http://ollama:11434` / `qwen3:1.7b` / `8192` | Operator configuration, never model input. |
 | `LLM_TIMEOUT_SECONDS` | discovery-agent | `120` | Per model call (also capped by the remaining run time). |
-| `SEARCH_PROVIDER` / `SEARXNG_BASE_URL` | discovery-agent | `disabled` / empty | `searxng` only against an instance you operate or may use (JSON enabled). |
+| `SEARCH_PROVIDER` / `SEARXNG_BASE_URL` | discovery-agent, article-processor (website verification) | `disabled` / empty | `searxng` only against an instance you operate or may use (JSON enabled). |
+| `BRAND_DISCOVERY_ENABLED` | article-processor | `true` | Phase 15A continuous brand discovery after each processing cycle. |
+| `BRAND_DISCOVERY_MIN_REGISTER_SCORE` / `BRAND_DISCOVERY_MIN_SCORE_SHORT_NAMES` | article-processor | `4` / `5` | Rule points (not probabilities); part of the versioned policy (`bd1-…`), changing them re-queues evaluated candidates. |
+| `BRAND_DISCOVERY_EVALUATE_BATCH` / `BRAND_DISCOVERY_RELINK_BATCH` | article-processor | `200` / `200` | Bounded work per cycle (candidates / articles). |
+| `BRAND_ENRICHMENT_LLM_PROVIDER` / `BRAND_ENRICHMENT_LLM_MAX_CALLS` | article-processor | `off` (Compose: `ollama`) / `3` | Local LLM only for industries the rules cannot decide; per-cycle cap, cached. |
+| `BRAND_WEBSITE_CHECKS_PER_CYCLE` | article-processor | `5` | Website verification needs `SEARCH_PROVIDER=searxng`; otherwise recorded as `unavailable`. |
 | `AGENT_MAX_ITERATIONS` / `AGENT_MAX_TOOL_CALLS` | discovery-agent | `12` / `20` | Enforced in code. |
 | `AGENT_MAX_SEARCH_CALLS` / `AGENT_MAX_RSS_CALLS` / `AGENT_MAX_WEBPAGE_FETCHES` | discovery-agent | `3` / `5` / `5` | Failed calls count. |
 | `AGENT_MAX_RUNTIME_SECONDS` | discovery-agent | `300` | |
