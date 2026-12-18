@@ -2,8 +2,11 @@
 
     python -m app.evaluation.quality                       # app/evaluation/quality_v1.jsonl, text report
     python -m app.evaluation.quality --json out.json       # also machine-readable
+    python -m app.evaluation.quality --embeddings http://article-processor:8001 --thresholds 35,40,45,50,55
+        # Phase 15D: also score compatibility with the ACTIVE embedding model (same texts as live matching) and
+        # compare semantic-rationale thresholds; held-out cases (tag holdout_15d) are reported separately
 
-Pure functions only (no DB, no network, no models): signal classification + eligibility (signals.rules /
+Pure functions only by default (no DB, no network, no models): signal classification + eligibility (signals.rules /
 eligibility), industry inference (brand_discovery.enrich), identity rules (identity), alias matching
 (signals.rules.BrandForms) and creator compatibility (matching.scoring, without embeddings). The dataset is
 synthetic and labelled by the author of the rules, which biases it toward the patterns the rules know: treat
@@ -160,13 +163,14 @@ def _ndcg(rels: list[int], k: int) -> float | None:
     return dcg / idcg
 
 
-def eval_compat(rows: list[dict]) -> dict:
+def eval_compat(rows: list[dict], *, sims: dict | None = None, cfg=None) -> dict:
+    """sims: {(event_id, creator_id): cosine} from the active embedding model (None = no semantic feature)."""
     from app.brand_discovery.enrich import infer_industry
     from app.matching.config import ScoringConfig
     from app.matching.scoring import (CreatorFacts, EventFacts, Similarities, Taxonomy, compatibility_score,
                                       fit_reasons)
 
-    cfg = ScoringConfig()
+    cfg = cfg or ScoringConfig()
     tp = fp = fn = 0
     ndcgs, mrrs, errors = [], [], []
     for r in rows:
@@ -185,7 +189,8 @@ def eval_compat(rows: list[dict]) -> dict:
         for c in r["creators"]:
             cf = CreatorFacts(uuid.uuid4(), tuple(c["categories"]), tuple(c["keywords"]), frozenset(), {}, 10_000,
                               content_description=c.get("description"))
-            compat = compatibility_score(cf, ev, Similarities(), Taxonomy(), cfg)
+            cos = (sims or {}).get((r["id"], c["id"]))
+            compat = compatibility_score(cf, ev, Similarities(event=cos), Taxonomy(), cfg)
             reasons = fit_reasons(cf, ev, compat, cfg)
             eligible = compat.score >= cfg.ranking.min_compatibility and not reasons and \
                 "category" in compat.available
@@ -208,8 +213,72 @@ def eval_compat(rows: list[dict]) -> dict:
     return {"queries": len(rows), "pairs": sum(len(r["creators"]) for r in rows), "eligibility": _pr(tp, fp, fn),
             "ndcg_at_3": _round(sum(ndcgs) / len(ndcgs)) if ndcgs else None,
             "mrr": _round(sum(mrrs) / len(mrrs)) if mrrs else None,
-            "note": "embeddings are not used here (semantic feature unavailable); live ranking also uses them",
+            "note": ("semantic feature from the active embedding model (event similarity only; live matching also "
+                     "blends brand similarity)" if sims else
+                     "embeddings are not used here (semantic feature unavailable); live ranking also uses them"),
             "errors": errors}
+
+
+def compat_texts(rows: list[dict]) -> tuple[dict, dict]:
+    """The same embedding texts live matching uses (matching.inputs), built from the dataset fields."""
+    from app.matching.inputs import creator_text, event_text
+
+    events, creators = {}, {}
+    for r in rows:
+        e = r["event"]
+        events[r["id"]] = event_text(e["title"].split()[0], e["signal_type"], e["title"], e.get("description"))
+        for c in r["creators"]:
+            creators[(r["id"], c["id"])] = creator_text(c["categories"], c["keywords"], c.get("description"), [])
+    return events, creators
+
+
+def embed_similarities(rows: list[dict], embedder) -> tuple[dict, dict]:
+    events, creators = compat_texts(rows)
+    ev_keys, cr_keys = list(events), list(creators)
+    batch = max(1, int(getattr(embedder, "max_batch", 16)))
+
+    def embed(texts):
+        vectors, model = [], None
+        for i in range(0, len(texts), batch):
+            res = embedder.embed_documents(texts[i:i + batch])
+            vectors += res.vectors
+            model = res
+        return vectors, model
+
+    vectors_e, _ = embed([events[k] for k in ev_keys])
+    vectors_c, out_c = embed([creators[k] for k in cr_keys])
+    vec_e = dict(zip(ev_keys, vectors_e, strict=True))
+
+    def cos(a, b):
+        na, nb = math.sqrt(sum(x * x for x in a)), math.sqrt(sum(x * x for x in b))
+        return sum(x * y for x, y in zip(a, b, strict=True)) / (na * nb) if na and nb else 0.0
+
+    sims = {k: cos(vec_e[k[0]], v) for k, v in zip(cr_keys, vectors_c, strict=True)}
+    return sims, {"model": out_c.model_name, "revision": out_c.model_revision}
+
+
+def eval_semantic(rows: list[dict], embedder, thresholds: list[float]) -> dict:
+    """Compatibility with the real active model, per rationale_min_semantic threshold, on all cases and on the
+    held-out subset separately. Thresholds are compared, not chosen here: pick on non-holdout data only."""
+    from dataclasses import replace
+
+    from app.matching.config import ScoringConfig
+
+    sims, model = embed_similarities(rows, embedder)
+    base = ScoringConfig()
+    subsets = {"all": rows, "development": [r for r in rows if "holdout_15d" not in r["tags"]],
+               "holdout_15d": [r for r in rows if "holdout_15d" in r["tags"]]}
+    out = {"model": model, "current_threshold": base.compatibility.rationale_min_semantic, "thresholds": {}}
+    for t in thresholds:
+        cfg = replace(base, compatibility=replace(base.compatibility, rationale_min_semantic=float(t)))
+        out["thresholds"][str(t)] = {}
+        for name, sub in subsets.items():
+            m = eval_compat(sub, sims=sims, cfg=cfg)
+            out["thresholds"][str(t)][name] = {"queries": m["queries"], "pairs": m["pairs"], **m["eligibility"],
+                                               "ndcg_at_3": m["ndcg_at_3"], "mrr": m["mrr"]}
+    cosines = sorted(sims.values())
+    out["cosine_range"] = [round(cosines[0], 3), round(cosines[-1], 3)] if cosines else None
+    return out
 
 
 def run(path: Path) -> dict:
@@ -224,7 +293,7 @@ def run(path: Path) -> dict:
             "limitations": [
                 "synthetic, author-labelled dataset (rule-author bias); small samples: wide uncertainty",
                 "rules are English-only: multilingual cases are expected misses",
-                "compatibility is measured without embeddings",
+                "the base compatibility section is measured without embeddings (use --embeddings for the active model)",
                 "no measurement on live crawled articles (no independent ground truth yet)"]}
 
 
@@ -236,8 +305,20 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m app.evaluation.quality")
     ap.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
     ap.add_argument("--json", type=Path, default=None)
+    ap.add_argument("--embeddings", default=None, help="article-processor base URL (e.g. http://article-processor:8001)")
+    ap.add_argument("--thresholds", default="35,40,45,50,55")
     args = ap.parse_args(argv)
     rep = run(args.dataset)
+    if args.embeddings:
+        from app.embeddings.client import HttpDocumentEmbedder
+
+        rows = [json.loads(x) for x in args.dataset.read_text(encoding="utf-8").splitlines() if x.strip()]
+        embedder = HttpDocumentEmbedder(args.embeddings, timeout=120)
+        try:
+            rep["semantic"] = eval_semantic([r for r in rows if r["type"] == "compat"], embedder,
+                                            [float(x) for x in args.thresholds.split(",")])
+        finally:
+            embedder.close()
     s, i, d, a, c = rep["signals"], rep["industry"], rep["identity"], rep["aliases"], rep["compatibility"]
     print(f"dataset {rep['dataset']}: {rep['cases']} cases")
     print(f"signals (n={s['n']}): detection {_fmt(s['signal_detection'])}")
@@ -252,6 +333,14 @@ def main(argv=None) -> int:
     for section in ("signals", "industry", "identity", "aliases", "compatibility"):
         for e in rep[section]["errors"]:
             print(f"  miss [{section}] {json.dumps(e, ensure_ascii=False, default=str)}")
+    if "semantic" in rep:
+        sm = rep["semantic"]
+        print(f"semantic compatibility with {sm['model']['model']} @ {sm['model']['revision'][:12]} "
+              f"(current threshold {sm['current_threshold']}; cosine range {sm['cosine_range']}):")
+        for t, subsets in sm["thresholds"].items():
+            for name, m in subsets.items():
+                print(f"  threshold {t:<5} {name:<12} q={m['queries']:<3} pairs={m['pairs']:<3} {_fmt(m)} "
+                      f"NDCG@3={m['ndcg_at_3']} MRR={m['mrr']}")
     print("limitations: " + "; ".join(rep["limitations"]))
     if args.json:
         args.json.write_text(json.dumps(rep, indent=2, ensure_ascii=False, default=str))

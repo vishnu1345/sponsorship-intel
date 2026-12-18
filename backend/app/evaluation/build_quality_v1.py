@@ -134,6 +134,61 @@ comp("c06", {"title": "Tarvo signs title sponsorship for city marathon", "indust
      [cr("run1", ["fitness", "sports"], ["running", "marathon"], rel=2), cr("auto1", ["automotive"], ["bikes"], rel=1),
       cr("beauty2", ["beauty"], ["makeup"], rel=0)])
 
+# Phase 15D held-out compatibility cases: written and labelled BEFORE the embedding comparison was run, never used
+# to choose a threshold (the runner reports them separately as tag "holdout_15d"). Labels: 2 strong, 1 plausible.
+H = ["holdout_15d"]
+comp("h01", {"title": "Peblo launches kids' learning tablet with parenting creators",
+             "description": "Peblo will work with parents who create content about early learning.",
+             "industries": {"consumer_electronics": False}, "audience": "consumer", "relevance": "direct",
+             "signal_type": "influencer_campaign"},
+     [cr("parent1", ["parenting"], ["kids", "toddlers"], "Mom of two sharing parenting and early learning tips", rel=2),
+      cr("tech6", ["technology"], ["tablets", "reviews"], rel=1), cr("travel1", ["travel"], ["backpacking"], rel=0),
+      cr("beauty3", ["beauty"], ["haircare"], rel=0)], H)
+comp("h02", {"title": "Ruhaan Foods partners with home chefs for festive recipe series",
+             "description": "The packaged-food brand commissions recipe videos from home cooks for Diwali.",
+             "industries": {"food_beverage": False}, "audience": "consumer", "relevance": "direct",
+             "signal_type": "influencer_campaign"},
+     [cr("food3", ["food"], ["recipes", "baking"], "Home baker sharing festive recipes", rel=2),
+      cr("life2", ["lifestyle"], ["festivals", "home decor"], rel=1), cr("game2", ["gaming"], ["fps"], rel=0)], H)
+comp("h03", {"title": "Zentro launches cloud accounting software for small businesses",
+             "description": "Zentro's invoicing and GST filing tool targets shop owners and freelancers.",
+             "industries": {"technology_software": False}, "audience": "business", "relevance": "plausible",
+             "signal_type": "product_launch"},
+     [cr("fin2", ["finance"], ["small business", "taxes"], "I explain GST and accounting for small business owners", rel=2),
+      cr("tech7", ["technology"], ["phones"], rel=0), cr("edu3", ["education"], ["upsc"], rel=0)], H + ["b2b"])
+comp("h04", {"title": "Kirra signs cricketer as ambassador for its running shoe line",
+             "description": "The sportswear brand's new running shoes will be promoted with fitness creators.",
+             "industries": {"fitness_sports": False}, "audience": "consumer", "relevance": "plausible",
+             "signal_type": "brand_ambassador"},
+     [cr("run2", ["fitness"], ["running", "marathon training"], "Amateur marathoner documenting training", rel=2),
+      cr("sport1", ["sports"], ["cricket"], rel=1), cr("fash2", ["fashion"], ["sneakers"], rel=1),
+      cr("fin3", ["finance"], ["mutual funds"], rel=0)], H)
+comp("h05", {"title": "Valora opens boutique hotel in Goa with travel creator stays",
+             "description": "Valora invites travel creators for hosted stays at its new beach property.",
+             "industries": {"travel_hospitality": False}, "audience": "consumer", "relevance": "direct",
+             "signal_type": "influencer_campaign"},
+     [cr("travel2", ["travel"], ["beaches", "hotels"], "Weekend getaways and hotel reviews", rel=2),
+      cr("photo1", ["photography"], ["landscapes"], rel=1), cr("auto2", ["automotive"], ["suvs"], rel=0)], H)
+comp("h06", {"title": "Orvia launches electric scooter with test-ride campaign",
+             "description": "Orvia's commuter e-scooter launch includes creator test rides in Pune.",
+             "industries": {"automotive": False}, "audience": "consumer", "relevance": "plausible",
+             "signal_type": "product_launch"},
+     [cr("auto3", ["automotive"], ["ev", "scooters"], "EV reviews and commuting tips", rel=2),
+      cr("tech8", ["technology"], ["gadgets"], rel=1), cr("food4", ["food"], ["street food"], rel=0),
+      cr("par2", ["parenting"], ["newborn"], rel=0)], H)
+comp("h07", {"title": "Mirae Skin restructures its distribution network",
+             "description": "The company appointed a new logistics partner for warehouses.",
+             "industries": {"beauty_personal_care": False}, "audience": "business", "relevance": "unlikely",
+             "signal_type": "partnership"},
+     [cr("beauty4", ["beauty"], ["skincare"], rel=0), cr("life3", ["lifestyle"], ["wellness"], rel=0)],
+     H + ["hard_negative"])
+comp("h08", {"title": "Plexa launches budget gaming phone with esports creators",
+             "description": "Plexa signs mobile esports streamers to showcase its gaming smartphone.",
+             "industries": {"consumer_electronics": False}, "audience": "consumer", "relevance": "direct",
+             "signal_type": "influencer_campaign"},
+     [cr("game3", ["gaming"], ["bgmi", "mobile esports"], "Mobile esports streamer", rel=2),
+      cr("tech9", ["technology"], ["smartphones", "reviews"], rel=2), cr("edu4", ["education"], ["coding"], rel=0)], H)
+
 out = Path(__file__).with_name("quality_v1.jsonl")
 with out.open("w", encoding="utf-8") as f:
     for row in S + I + D + A + C:

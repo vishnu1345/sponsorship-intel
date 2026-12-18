@@ -32,21 +32,24 @@ def creator_inputs(s: Session, creator_ids: list[uuid.UUID] | None = None) -> li
         WHERE u.is_active AND cp.onboarding_completed_at IS NOT NULL
           AND (CAST(:ids AS uuid[]) IS NULL OR cp.id = ANY(CAST(:ids AS uuid[])))
         ORDER BY cp.id"""), {"ids": [str(i) for i in creator_ids] if creator_ids is not None else None}).all()
-    out = []
-    for cid, categories, keywords, description, niches in rows:
-        cats = []
-        for c in categories:  # creator's own order = their emphasis
-            desc = CATEGORY_DESCRIPTIONS.get(c, "")
-            cats.append(f"{LABELS.get(c, c)} ({desc})" if desc else LABELS.get(c, c))
-        parts = [f"Creator content: {'; '.join(cats)}"]
-        if niches:
-            parts.append(f"Niches: {', '.join(niches)}")
-        if keywords:
-            parts.append(f"Keywords: {', '.join(keywords)}")
-        if description and description.strip():
-            parts.append(f"About: {_clip(description, 500)}")
-        out.append(EntityInput(cid, ". ".join(parts)))
-    return out
+    return [EntityInput(cid, creator_text(categories, keywords, description, niches))
+            for cid, categories, keywords, description, niches in rows]
+
+
+def creator_text(categories, keywords, description, niches) -> str:
+    """The exact creator embedding text (also used by the offline evaluation, so both embed the same thing)."""
+    cats = []
+    for c in categories:  # creator's own order = their emphasis
+        desc = CATEGORY_DESCRIPTIONS.get(c, "")
+        cats.append(f"{LABELS.get(c, c)} ({desc})" if desc else LABELS.get(c, c))
+    parts = [f"Creator content: {'; '.join(cats)}"]
+    if niches:
+        parts.append(f"Niches: {', '.join(niches)}")
+    if keywords:
+        parts.append(f"Keywords: {', '.join(keywords)}")
+    if description and description.strip():
+        parts.append(f"About: {_clip(description, 500)}")
+    return ". ".join(parts)
 
 
 def event_inputs(s: Session, event_ids: list[uuid.UUID] | None = None) -> list[EntityInput]:
@@ -60,14 +63,17 @@ def event_inputs(s: Session, event_ids: list[uuid.UUID] | None = None) -> list[E
         FROM events e JOIN brands b ON b.id = e.brand_id
         WHERE e.status = 'accepted' AND (CAST(:ids AS uuid[]) IS NULL OR e.id = ANY(CAST(:ids AS uuid[])))
         ORDER BY e.id"""), {"ids": [str(i) for i in event_ids] if event_ids is not None else None}).all()
-    out = []
-    for eid, brand, signal, name, description, facts, titles in rows:
-        parts = [f"Brand: {brand}", f"Signal: {(signal or 'general_brand_news').replace('_', ' ')}", f"Event: {name}"]
-        if description and description.strip() and description.strip() != name:
-            parts.append(_clip(description, 400))
-        parts += [_clip(f, 300) for f in facts[:2]]
-        other_titles = [t for t in titles if t != name]
-        if other_titles:
-            parts.append(f"Coverage: {'; '.join(other_titles)}")
-        out.append(EntityInput(eid, ". ".join(parts)))
-    return out
+    return [EntityInput(eid, event_text(brand, signal, name, description, facts, titles))
+            for eid, brand, signal, name, description, facts, titles in rows]
+
+
+def event_text(brand, signal, name, description, facts=(), titles=()) -> str:
+    """The exact event embedding text (shared with the offline evaluation)."""
+    parts = [f"Brand: {brand}", f"Signal: {(signal or 'general_brand_news').replace('_', ' ')}", f"Event: {name}"]
+    if description and description.strip() and description.strip() != name:
+        parts.append(_clip(description, 400))
+    parts += [_clip(f, 300) for f in list(facts)[:2]]
+    other_titles = [t for t in titles if t != name]
+    if other_titles:
+        parts.append(f"Coverage: {'; '.join(other_titles)}")
+    return ". ".join(parts)
