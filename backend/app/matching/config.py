@@ -14,7 +14,8 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass, field
 
-SCORING_VERSION = "m15.2"  # m15.1: inferred industries/niches weigh less (15B); m15.2: audience fit, rationale (15C)
+SCORING_VERSION = "m15.3"  # m15.1: inferred industries/niches weigh less (15B); m15.2: audience fit, rationale (15C);
+#                            m15.3: structured persisted rationale (15D; scores unchanged)
 
 # ---------------------------------------------------------------------------------------------- signals
 # Base intent per signal type (0-100): strength of the OBSERVABLE marketing / creator-collaboration signal.

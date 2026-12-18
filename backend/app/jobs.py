@@ -128,7 +128,7 @@ def poll_seconds() -> float:
         return 5.0
 
 
-def wait_and_run(stop, interval: float, session_factory, kind: str | dict, runner=None) -> None:
+def wait_and_run(stop, interval: float, session_factory, kind: str | dict, runner=None, tick=None) -> None:
     """Replaces the worker's plain `stop.wait(interval)`: sleeps in short slices (still interruptible by shutdown) and
     runs any queued admin job of this kind between slices. The scheduled cycle therefore never overlaps a manual job.
     `kind` may be a {kind: runner} mapping when one worker serves several job kinds."""
@@ -142,6 +142,12 @@ def wait_and_run(stop, interval: float, session_factory, kind: str | dict, runne
                 run_pending(session_factory, job_kind, job_runner)
             except Exception:  # noqa: BLE001: database briefly unavailable; retry next slice
                 pass
+        if tick is not None:  # Phase 15D: other short, idempotent work between slices (e.g. creator match requests)
+            try:
+                tick()
+            except Exception:  # noqa: BLE001: retried next slice
+                import logging
+                logging.getLogger("app.jobs").exception("worker tick failed")
         remaining = deadline - time.monotonic()
         if remaining <= 0 or stop.wait(min(poll, remaining)):
             return

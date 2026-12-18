@@ -32,6 +32,7 @@ from app.config import Settings, get_settings
 from app.deps import AuthContext, CurrentUser, DbSession, require_csrf
 from app.matching.notifications import is_notification_eligible, notification_eligible_clause
 from app.matching.presentation import opportunity_kind
+from app.matching.requests import current_fingerprint, request_match
 from app.models import (
     CRM_STAGES,
     Brand,
@@ -134,12 +135,17 @@ def put_matching_profile(body: MatchingProfileIn, ctx: Annotated[AuthContext, De
         found = set(db.scalars(select(Niche.id).where(Niche.id.in_(ids), Niche.is_active.is_(True))))
         if found != set(ids):
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Unknown or inactive niche id")
+    before = current_fingerprint(db, profile.id)
     profile.content_description = body.content_description
     profile.keywords = body.keywords
     db.execute(text("DELETE FROM creator_niches WHERE creator_profile_id = :c"), {"c": profile.id})
     for nid in ids:
         db.add(CreatorNiche(creator_profile_id=profile.id, niche_id=nid))
     profile.updated_at = datetime.now(UTC)
+    db.flush()
+    after = current_fingerprint(db, profile.id)
+    if after != before and profile.onboarding_completed_at is not None:
+        request_match(db, profile.id, "matching_profile", after)  # async re-match (Phase 15D), same transaction
     db.commit()
     return _matching_out(db, profile)
 
@@ -240,6 +246,7 @@ def _lead_out(db: Session, lead: Lead, event: Event, brand: Brand, now: datetime
         out["score_breakdown"] = {k: b.get(k) for k in ("formula", "final", "contributions", "intent", "compatibility",
                                                          "freshness", "retrieval")}
         out["evidence"] = _evidence(db, event.id)
+        out["rationale"] = b.get("rationale")  # Phase 15D: structured basis from the actual scoring inputs
         out["last_notified_at"] = lead.last_notified_at.isoformat() if lead.last_notified_at else None
         out["brand"] |= _brand_detail(db, brand)
         out["event"] |= {"status": event.status, "event_date_source": event.event_date_source,

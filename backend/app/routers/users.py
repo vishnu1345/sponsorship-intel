@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.deps import AuthContext, CurrentUser, DbSession, require_csrf
 from app.legal import CURRENT_TERMS_VERSION
+from app.matching.requests import current_fingerprint, request_match
 from app.models import CreatorProfile, User
 from app.profiles import get_profile, profile_out, user_out
 from app.schemas import ProfileOut, ProfileUpsert, UserOut
@@ -74,6 +75,8 @@ def upsert_profile(
         user.terms_version = CURRENT_TERMS_VERSION
     # On updates, omitted/false accept_terms leaves the recorded acceptance unchanged.
 
+    before = None if creating else current_fingerprint(db, profile.id)
+    was_onboarded = profile is not None and profile.onboarding_completed_at is not None
     if creating:
         profile = CreatorProfile(user_id=user.id)  # owner from the verified token only
         db.add(profile)
@@ -84,6 +87,12 @@ def upsert_profile(
     profile.ig_handle = body.ig_handle
     if profile.onboarding_completed_at is None and user.terms_accepted_at is not None:
         profile.onboarding_completed_at = now  # set once; preserved on later edits
+    if profile.onboarding_completed_at is not None:
+        # Phase 15D: queue asynchronous matching for this creator in the same transaction (never inference here)
+        db.flush()
+        after = current_fingerprint(db, profile.id)
+        if not was_onboarded or after != before:
+            request_match(db, profile.id, "profile" if was_onboarded else "onboarding", after)
 
     try:
         db.commit()

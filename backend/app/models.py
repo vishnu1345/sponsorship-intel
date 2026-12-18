@@ -61,6 +61,9 @@ class User(TimestampMixin, Base):
     # Phase 14: server-controlled. Set ONLY by `python -m app.admin_cli` (never by any API); checked in the database
     # on every admin request (it is not a JWT claim, so revoking it takes effect immediately).
     is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # Phase 15D: explicit marker for synthetic / test accounts (set only by `python -m app.admin_cli`, never by the
+    # API or inferred from the email). Synthetic creators are excluded from demand aggregates and quality metrics.
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )
@@ -1245,6 +1248,48 @@ class LeadFeedback(Base):
     source: Mapped[str] = mapped_column(Text, nullable=False, server_default="creator_reported")
     # The recommendation AS THE CREATOR SAW IT: score, tier, scoring version, breakdown, lead status, CRM stage.
     score_snapshot: Mapped[dict | None] = mapped_column(JSONB)
+
+
+CREATOR_MATCH_REQUEST_STATUSES = ("pending", "running", "done", "failed")
+CREATOR_MATCH_REASONS = ("onboarding", "profile", "matching_profile", "admin")
+
+
+class CreatorMatchRequest(Base):
+    """Phase 15D: persistent, coalesced request to (re)match one creator after onboarding or a relevant profile
+    change. Written in the same transaction as the profile change (no lost request on crash); at most one pending
+    row per creator (rapid edits update it); processed asynchronously by the matching worker with a lease.
+    Holds only ids, reason codes and a hash of the matching-relevant fields: no profile content."""
+
+    __tablename__ = "creator_match_requests"
+    __table_args__ = (
+        CheckConstraint(_in_list("status", CREATOR_MATCH_REQUEST_STATUSES), name="ck_creator_match_requests_status"),
+        CheckConstraint("attempts >= 0", name="ck_creator_match_requests_attempts"),
+        CheckConstraint("(status IN ('pending', 'running')) = (finished_at IS NULL)",
+                        name="ck_creator_match_requests_finished"),
+        Index("uq_creator_match_requests_pending", "creator_profile_id", unique=True,
+              postgresql_where=text("status = 'pending'")),
+        Index("ix_creator_match_requests_due", "not_before", postgresql_where=text("status = 'pending'")),
+        Index("ix_creator_match_requests_creator", "creator_profile_id", "requested_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    creator_profile_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("creator_profiles.id", ondelete="CASCADE", name="fk_creator_match_requests_creator"),
+        nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    reasons: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default="{}")
+    profile_fingerprint: Mapped[str] = mapped_column(Text, nullable=False)  # sha256 of matching-relevant fields
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    not_before: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    edits: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")  # coalesced changes
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    matching_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("matching_runs.id", ondelete="SET NULL", name="fk_creator_match_requests_run"))
+    result: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    error: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class MatchingRun(Base):

@@ -5,7 +5,8 @@
     python -m app.workers.matching_worker --once --creator-id <creator-profile-id>   # one creator (internal testing)
     python -m app.workers.matching_worker --once --event-id <event-id>               # one (new/updated) event, all creators
 
-A full run reconciles everything that can change a lead (new/updated profiles, newly accepted or rejected
+Between scheduled runs the worker also processes creator match requests (Phase 15D: onboarding and profile
+edits, coalesced; see app.matching.requests) every JOB_POLL_SECONDS. A full run reconciles everything that can change a lead (new/updated profiles, newly accepted or rejected
 events, expiry, a new scoring version), so no event bus is needed. One run at a time: pg_try_advisory_lock on a
 dedicated connection; a second --once exits 75 and touches nothing. Exit codes: 0 completed, 2 partial (some
 creators failed), 1 failed or not ready, 75 locked.
@@ -26,6 +27,7 @@ from app import jobs
 from app.crawler.logfmt import kv
 from app.db import normalize_database_url
 from app.embeddings.client import HttpDocumentEmbedder
+from app.matching.requests import process_due
 from app.matching.service import MATCHING_LOCK_KEY, MatchingService
 from app.matching.settings import MatchingSettings
 from app.workers.rss_worker import EXIT_LOCKED, configure_logging, install_signal_handlers, wait_until_ready
@@ -80,6 +82,10 @@ def run(settings: MatchingSettings, *, once: bool, stop: threading.Event, creato
         if not wait_until_ready(engine, stop, settings.matching_startup_timeout_seconds):
             return 0 if stop.is_set() else 1
         service = MatchingService(sessionmaker(bind=engine, expire_on_commit=False, autoflush=False), embedder)
+        if not once:
+            from app.providers import register_startup
+
+            register_startup(service.sessions, "matching-worker", embeddings_url=settings.query_embedding_url or "")
         kwargs = {"trigger": "creator" if creator_id else "event" if event_id else ("manual" if once else "scheduled"),
                   "creator_ids": [creator_id] if creator_id else None, "event_ids": [event_id] if event_id else None}
         if once:
@@ -92,7 +98,8 @@ def run(settings: MatchingSettings, *, once: bool, stop: threading.Event, creato
                 logger.exception(kv("matching.cycle.error"))
             # Queued admin `rescore` jobs run between sleep slices (same loop: never overlaps the scheduled run).
             jobs.wait_and_run(stop, settings.matching_interval_seconds, service.sessions, "rescore",
-                              lambda params: _rescore_job(engine, service))
+                              lambda params: _rescore_job(engine, service),
+                              tick=lambda: process_due(engine, service.sessions, service, settings, MATCHING_LOCK_KEY))
         return 0
     finally:
         close = getattr(embedder, "close", None)

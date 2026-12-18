@@ -415,6 +415,7 @@ def evaluate(creator: CreatorFacts, ev: EventFacts, sims: Similarities, taxonomy
     # an excluded opportunity is never presented as a priority, whatever its arithmetic score
     tier = "low" if not eligible else "high" if score >= r.tier_high else "medium" if score >= r.tier_medium else "low"
     explanations = explain(creator, ev, intent, compat, fresh, taxonomy)
+    rationale = build_rationale(creator, ev, compat, cfg, eligible, reasons)
     breakdown = {
         "scoring_version": cfg.version, "config_fingerprint": cfg.fingerprint(), "evaluated_at": now.isoformat(),
         "formula": f"{r.intent_weight} * intent + {r.compatibility_weight} * compatibility + {r.freshness_weight} * freshness",
@@ -423,6 +424,7 @@ def evaluate(creator: CreatorFacts, ev: EventFacts, sims: Similarities, taxonomy
         "contributions": contributions,
         "intent": intent.as_dict(), "compatibility": compat.as_dict(), "freshness": fresh.as_dict(),
         "explanations": explanations,
+        "rationale": rationale,
         "evidence_refs": [{"kind": i.kind, "id": str(i.ref_id)} for i in ev.evidence],
         "note": "Ranking scores, not probabilities of sponsorship, collaboration or revenue.",
     }
@@ -446,6 +448,64 @@ def has_rationale(compat: CompatibilityResult, cfg: ScoringConfig) -> tuple[bool
     if cat.get("available") and cat.get("context_agrees") and strong_map:
         return True, "corroborated_industry_fit"  # brand enrichment and the event text agree independently
     return False, None
+
+
+RATIONALE_VERSION = "r1"
+REASON_LABELS = {
+    "not_creator_marketing_activity": "The activity is not plausibly creator marketing (e.g. operational or industrial).",
+    "audience_mismatch_business": "The activity targets businesses and your profile does not address a business audience.",
+    "broad_category_only": "Only a broad category overlap: no specific evidence-backed fit.",
+    "below_min_compatibility": "Compatibility is below the minimum.",
+    "below_min_intent": "The sponsorship signal is too weak.",
+    "insufficient_features": "Not enough profile or brand information to judge fit.",
+    "audience_requirement_not_met": "The brand's stated audience-size requirement is not met.",
+    "event_not_accepted": "The opportunity is no longer accepted.",
+    "expired_deadline": "The deadline has passed.",
+    "no_longer_actionable": "The opportunity is too old to act on.",
+    "no_valid_date": "No reliable date for the opportunity.",
+    "brand_inactive": "The brand is no longer active.",
+    "no_signal_type": "No sponsorship signal was established.",
+    "no_evidence": "No supporting evidence is stored.",
+}
+
+
+def build_rationale(creator: CreatorFacts, ev: EventFacts, compat: CompatibilityResult, cfg: ScoringConfig,
+                    eligible: bool, reasons: list[str]) -> dict:
+    """Phase 15D: the structured, versioned basis of the recommendation, built ONLY from the scoring inputs that
+    were actually used (features, thresholds, event classification). Persisted in the lead's score_breakdown."""
+    c, f = cfg.compatibility, compat.features
+    ok, basis = has_rationale(compat, cfg)
+    supporting = []
+    sem = f.get("semantic", {})
+    if sem.get("available"):
+        supporting.append({"feature": "semantic", "value": sem.get("value"), "threshold": c.rationale_min_semantic,
+                           "met": sem.get("value", 0) >= c.rationale_min_semantic,
+                           "event_cosine": sem.get("event_cosine"), "brand_cosine": sem.get("brand_cosine")})
+    else:
+        supporting.append({"feature": "semantic", "available": False, "met": False})
+    cat = f.get("category", {})
+    if cat.get("available"):
+        strong = (cat.get("mapping_weight") or 0) >= c.rationale_min_category_weight
+        supporting.append({"feature": "category", "creator_category": cat.get("creator_category"),
+                           "brand_industry": cat.get("brand_industry"), "mapping_weight": cat.get("mapping_weight"),
+                           "threshold": c.rationale_min_category_weight, "industry_source": cat.get("industry_source"),
+                           "industry_inferred": cat.get("industry_inferred"), "context_agrees": cat.get("context_agrees"),
+                           "met": strong and (not cat.get("industry_inferred") or bool(cat.get("context_agrees")))})
+    nk = f.get("niche_keyword", {})
+    if nk.get("available"):
+        supporting.append({"feature": "niche_keyword", "exact_niches": nk.get("exact_niches") or [],
+                           "related_niches": nk.get("related_niches") or [],
+                           "matched_keywords": nk.get("matched_keywords") or [], "met": nk.get("value", 0) > 0})
+    business, terms = serves_business_audience(creator)
+    return {
+        "version": RATIONALE_VERSION, "scoring_version": cfg.version, "eligible": eligible,
+        "basis": basis if ok else None, "supporting": supporting,
+        "event": {"signal_type": ev.signal_type, "audience": ev.audience,
+                  "marketing_relevance": ev.marketing_relevance, "review_source": ev.review_source},
+        "audience_fit": {"business_event": ev.audience == "business", "creator_serves_business": business,
+                         "matched_terms": terms},
+        "exclusions": [{"code": r, "label": REASON_LABELS.get(r, r.replace("_", " "))} for r in reasons],
+    }
 
 
 def fit_reasons(creator: CreatorFacts, ev: EventFacts, compat: CompatibilityResult, cfg: ScoringConfig) -> list[str]:
