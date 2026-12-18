@@ -7,6 +7,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
 import {
   KIND_INFO,
+  RATIONALE_BASIS,
+  rationaleLines,
   selectionText,
   STATUS_LABELS,
   formatDate,
@@ -15,6 +17,7 @@ import {
   safeExternalUrl,
   signalLabel,
   type LeadDetail,
+  type Rationale,
 } from "@/lib/leads";
 import { BrandLogo, ErrorState, Skeleton } from "@/components/ui";
 import { useApp } from "@/lib/app-context";
@@ -209,11 +212,29 @@ function WhyThisMatches({ lead }: { lead: LeadDetail }) {
           </>
         )}
       </dl>
+      {lead.rationale && <RationaleBlock rationale={lead.rationale} />}
       <h3>Reasons</h3>
       <ul className="reasons">
         {lead.reasons.map((r, i) => <li key={i} className={`reason-${r.kind}`}><span className="tag">{r.kind.replace("_", " ")}</span> {r.text}</li>)}
       </ul>
     </section>
+  );
+}
+
+function RationaleBlock({ rationale }: { rationale: Rationale }) {
+  return (
+    <div data-testid="rationale">
+      <h3>Recommendation basis</h3>
+      <p>{rationale.basis ? RATIONALE_BASIS[rationale.basis] : "No specific evidence-backed fit was found."}</p>
+      <ul className="plain">{rationaleLines(rationale).map((t) => <li key={t}>{t}</li>)}</ul>
+      {rationale.exclusions.length > 0 && (
+        <>
+          <h4>Why it is not recommended now</h4>
+          <ul className="plain">{rationale.exclusions.map((x) => <li key={x.code}>{x.label}</li>)}</ul>
+        </>
+      )}
+      <p className="hint">Built from the scoring inputs (rationale {rationale.version}, scoring {rationale.scoring_version}).</p>
+    </div>
   );
 }
 

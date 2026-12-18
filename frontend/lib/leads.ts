@@ -110,7 +110,69 @@ export type LeadDetail = LeadSummary & {
   score_breakdown: ScoreBreakdown;
   evidence: EvidenceItem[];
   last_notified_at: string | null;
+  rationale?: Rationale | null;
 };
+
+// Phase 15D: structured, versioned basis of the recommendation (from the actual scoring inputs)
+export type RationaleSupport = {
+  feature: "semantic" | "category" | "niche_keyword";
+  met: boolean;
+  available?: boolean;
+  value?: number;
+  threshold?: number;
+  creator_category?: string;
+  brand_industry?: string;
+  mapping_weight?: number;
+  industry_source?: string;
+  industry_inferred?: boolean;
+  context_agrees?: boolean;
+  exact_niches?: string[];
+  related_niches?: string[];
+  matched_keywords?: string[];
+};
+export type Rationale = {
+  version: string;
+  scoring_version: string;
+  eligible: boolean;
+  basis: "niche_or_keyword" | "semantic_relevance" | "curated_industry_fit" | "corroborated_industry_fit" | null;
+  supporting: RationaleSupport[];
+  event: { signal_type: string | null; audience: string | null; marketing_relevance: string | null; review_source: string | null };
+  audience_fit: { business_event: boolean; creator_serves_business: boolean; matched_terms: string[] };
+  exclusions: { code: string; label: string }[];
+};
+
+export const RATIONALE_BASIS: Record<NonNullable<Rationale["basis"]>, string> = {
+  niche_or_keyword: "Your selected niches or keywords appear in this opportunity.",
+  semantic_relevance: "The brand and event text is similar to your profile description.",
+  curated_industry_fit: "Your category maps strongly to the brand's reviewed industry.",
+  corroborated_industry_fit: "Your category maps strongly to the brand's industry, and the event text independently indicates the same industry.",
+};
+
+const label = (s?: string | null) => (s ?? "").replace(/_/g, " ");
+
+/** One plain sentence per scoring input that was actually used, with its value and threshold (no invented text). */
+export function rationaleLines(r: Rationale): string[] {
+  const out: string[] = [];
+  for (const s of r.supporting) {
+    if (s.feature === "semantic") {
+      out.push(s.available === false
+        ? "Semantic similarity: not available (no compatible profile embedding yet)."
+        : `Semantic similarity ${s.value} (needs ${s.threshold} to count as specific fit): ${s.met ? "met" : "not met"}.`);
+    } else if (s.feature === "category") {
+      const source = s.industry_inferred ? (s.context_agrees ? "inferred, confirmed by the event text" : "inferred") : "reviewed";
+      out.push(`Category: your ${label(s.creator_category)} → brand ${label(s.brand_industry)} (${source}), mapping weight ${s.mapping_weight} (needs ${s.threshold}): ${s.met ? "met" : "not met"}.`);
+    } else if (s.feature === "niche_keyword") {
+      const parts = [...(s.exact_niches ?? []), ...(s.related_niches ?? []), ...(s.matched_keywords ?? [])];
+      out.push(parts.length ? `Niches / keywords matched: ${parts.join(", ")}.` : "No niche or keyword match.");
+    }
+  }
+  if (r.audience_fit.business_event) {
+    out.push(r.audience_fit.creator_serves_business
+      ? `Business-audience activity; your profile addresses businesses (${r.audience_fit.matched_terms.join(", ")}).`
+      : "Business-audience activity; your profile does not mention a business audience.");
+  }
+  return out;
+}
 
 export type LeadPage = { items: LeadSummary[]; total: number; page: number; page_size: number };
 

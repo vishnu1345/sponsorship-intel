@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  rationaleLines,
+  type Rationale,
   CRM_STAGES,
   DEFAULT_FILTERS,
   KIND_INFO,
@@ -104,5 +106,33 @@ describe("selectionText", () => {
       .toBe("Selected automatically by a versioned evidence policy (evidence confidence: high); not reviewed by a person");
     expect(selectionText({ observed_fact: null, open_call_observed: false, selection: "reviewer", evidence_confidence: null }))
       .toBe("Reviewed by a person");
+  });
+});
+
+describe("rationaleLines (Phase 15D)", () => {
+  const base: Rationale = {
+    version: "r1", scoring_version: "m15.3", eligible: true, basis: "corroborated_industry_fit",
+    supporting: [
+      { feature: "semantic", met: false, value: 41.2, threshold: 45 },
+      { feature: "category", met: true, creator_category: "beauty", brand_industry: "beauty_personal_care",
+        mapping_weight: 1, threshold: 0.8, industry_inferred: true, context_agrees: true },
+    ],
+    event: { signal_type: "influencer_campaign", audience: "consumer", marketing_relevance: "direct", review_source: "auto_policy" },
+    audience_fit: { business_event: false, creator_serves_business: false, matched_terms: [] },
+    exclusions: [],
+  };
+  it("states each used input with its value and threshold", () => {
+    const lines = rationaleLines(base);
+    expect(lines[0]).toBe("Semantic similarity 41.2 (needs 45 to count as specific fit): not met.");
+    expect(lines[1]).toContain("inferred, confirmed by the event text");
+    expect(lines[1]).toContain("met.");
+  });
+  it("explains business-audience fit only for business events", () => {
+    const lines = rationaleLines({ ...base, audience_fit: { business_event: true, creator_serves_business: false, matched_terms: [] } });
+    expect(lines.at(-1)).toBe("Business-audience activity; your profile does not mention a business audience.");
+  });
+  it("reports a missing embedding instead of a number", () => {
+    const lines = rationaleLines({ ...base, supporting: [{ feature: "semantic", met: false, available: false }] });
+    expect(lines).toEqual(["Semantic similarity: not available (no compatible profile embedding yet)."]);
   });
 });

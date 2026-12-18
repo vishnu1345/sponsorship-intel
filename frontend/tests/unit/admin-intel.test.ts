@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fullTextShare, healthState, reasonLabel, traceLine } from "@/lib/admin-intel";
+import { fullTextShare, healthState, providerComponent, providerLabel, reasonLabel, traceLine } from "@/lib/admin-intel";
 
 describe("admin intel helpers", () => {
   it("labels reasons and keeps unknown codes readable", () => {
@@ -23,5 +23,14 @@ describe("admin intel helpers", () => {
     expect(fullTextShare({ articles: 8, full_text: 2 })).toBe("25%");
     expect(traceLine({ tool: "search", query: "x brand", results: 6 })).toBe("search · “x brand” · 6 results");
     expect(traceLine({ tool: "fetch", domain: "example.com", outcome: "robots_disallowed" })).toBe("fetch · example.com · robots disallowed");
+  });
+});
+
+describe("provider labels (Phase 15D)", () => {
+  it("names the worker and explains each gate state", () => {
+    expect(providerComponent("provider:ollama:research-worker")).toBe("research-worker");
+    expect(providerLabel({ state: "open", retry_in_seconds: 42, probe: null })).toBe("unavailable, retry in 42s");
+    expect(providerLabel({ state: "disabled", retry_in_seconds: null, probe: null })).toBe("disabled (not configured)");
+    expect(providerLabel({ state: "closed", retry_in_seconds: null, probe: { status: "model_missing" } })).toBe("ok (probe: model_missing)");
   });
 });

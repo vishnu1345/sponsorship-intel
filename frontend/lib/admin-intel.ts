@@ -108,3 +108,29 @@ export const RESEARCH_KINDS: Record<string, string> = {
   brand_enrichment: "Enrich brand", identity_resolution: "Resolve identity", niche_discovery: "Category discovery",
   brand_discovery: "Global discovery", source_discovery: "Source discovery",
 };
+
+// Phase 15D: providers as each worker last reported them, creator match queue, research fairness
+export type ProviderState = {
+  key: string; provider: string; state: "disabled" | "closed" | "degraded" | "open" | "half_open"; configured: boolean;
+  consecutive_failures: number; last_error: string | null; retry_in_seconds: number | null; skipped_calls: number;
+  probe: { status: string; error?: string } | null; updated_at: string;
+};
+export type PipelineHealth = {
+  providers: ProviderState[];
+  matching_requests: { pending: number; running: number; done_24h: number; failed_24h: number; p50_s: number | null; p90_s: number | null };
+  research_groups: Record<string, { queued: number; oldest_queued_hours: number; finished_24h: number }>;
+  research_served_total: Record<string, number>;
+};
+
+/** "research-worker" from "provider:ollama:research-worker". */
+export function providerComponent(key: string): string {
+  return key.split(":").slice(2).join(":") || "?";
+}
+
+export function providerLabel(p: Pick<ProviderState, "state" | "retry_in_seconds" | "probe">): string {
+  if (p.state === "disabled") return "disabled (not configured)";
+  if (p.state === "open") return p.retry_in_seconds != null ? `unavailable, retry in ${p.retry_in_seconds}s` : "unavailable";
+  if (p.state === "half_open") return "trial call allowed";
+  if (p.state === "degraded") return "degraded (recent failures)";
+  return p.probe?.status && p.probe.status !== "ok" ? `ok (probe: ${p.probe.status})` : "ok";
+}
