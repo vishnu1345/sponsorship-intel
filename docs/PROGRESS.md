@@ -22,6 +22,7 @@ Keep this file short and current: update it whenever a phase lands or a decision
 | 15A | Continuous brand discovery in `article-processor`: candidates from unresolved ORG mentions, versioned deterministic filtering policy, evidence-backed auto registration (provisional), enrichment (rules, then capped local LLM), optional website verification, incremental historical relinking; admin API + CLI | phase-15a |
 | 15B | Continuous sponsorship-signal classification per brand mention (rules, roles, capped local-LLM fallback with verbatim-quote validation), single-source events, versioned automatic eligibility with decision log, sticky manual overrides, open-call lead kind, admin signals API + CLI | phase-15b |
 | 15C | Private SearXNG (optional, cached, resilient); sitemap sources (Financial Express fixed) + 7 new sources; robots-respecting full-text enrichment; continuous `research-worker` (planner + leased task queue, bounded deterministic workflows, optional agent follow-up); evidence-based identity merges with history; audience/marketing-relevance policy and evidence-backed lead rationale; admin signals/research/health pages; quality evaluation dataset + runner | phase-15c |
+| 15D | Event-driven creator matching (coalesced, leased, superseded-safe requests after onboarding/profile edits); fair research scheduling (group shares, aging, urgent bypass, idle back-off); label-only cold-start niche research; provider health gates + start-up probes + minimal/full-intelligence configs; persisted versioned lead rationale (`m15.3`, `r1`) shown in lead detail; semantic evaluation with the active model; explicit synthetic accounts | phase-15d |
 
 ## Key decisions (still binding)
 - Free/local only: no paid APIs, no remote inference.
@@ -31,7 +32,8 @@ Keep this file short and current: update it whenever a phase lands or a decision
 - Nothing is sent to brands (no outreach). Creators get in-app digests, and email only after explicit opt-in; the default email provider is `console` (simulates). No production email delivery is configured or authorized; Mailpit is dev-only.
 - Notification cooldown moves only on a qualifying delivery (in-app persisted or SMTP-accepted email); simulated/failed/unknown never count. Delivery is at-least-once for definite failures and at-most-once for ambiguous SMTP outcomes: no exactly-once claim.
 - Instagram data is self-reported; no Meta integration yet. Legal pages are placeholders.
-- Migrations run at backend start (`alembic upgrade head`); latest migration `0016`.
+- Migrations run at backend start (`alembic upgrade head`); latest migration `0017`.
+- Phase 15D: profile changes queue matching (never inline inference); research shares the worker by group with aging, admin requests (priority 90) first; unavailable providers are gated, never retried in a loop; synthetic accounts are only marked explicitly (CLI/fixtures), never inferred from email domains, never deleted.
 - Phase 14: admin = `users.is_admin` checked in the DB per request, granted only by `python -m app.admin_cli`; admin jobs are one active per kind (partial unique index) run by the existing workers; frontend stays plain CSS (no Tailwind/shadcn migration).
 
 ## Current limitations (summary; full list in LIMITATIONS.md)
@@ -44,7 +46,8 @@ Keep this file short and current: update it whenever a phase lands or a decision
 - Pitch drafts are text for the creator to send themselves; generation never changes CRM state, never auto-runs, never overwrites creator edits without explicit confirmation (phase-12).
 - Brand discovery (15A): rule-based, English-only, uses tiny NER; recall favours precision (most candidates stay `uncertain` until more evidence), inferred industries can be wrong, website verification is off without a search provider (phase-15a).
 - Signals/eligibility (15B/15C): English cue rules (title, summary, up to 40 full-text sentences); measured only on a 62-case synthetic dataset (detection P 0.83 / R 0.71, multilingual 0/2), not on live data; thresholds uncalibrated (phase-15c).
-- Research (15C): live search depends on upstream engines behind SearXNG (may block/rate-limit); many publisher pages lack dates or return 403 and are skipped; compatibility recall is low without creator embeddings.
+- Research (15C/15D): live search depends on upstream engines behind SearXNG (may block/rate-limit); many publisher pages lack dates or return 403 and are skipped. The local research agent needs ~2.5 GB free Docker memory (qwen3:1.7b); on the 3.8 GB dev VM it was OOM-killed during verification (phase-15d).
+- Legacy dev accounts (49 users) are not marked synthetic: which of them are test accounts is an open owner decision (`admin_cli mark-synthetic`).
 - Digests: see LIMITATIONS.md (no bounce/complaint handling, tokens never expire, notification/digest rows have no retention policy).
 
 ## Upcoming work (not started; confirm scope before starting)

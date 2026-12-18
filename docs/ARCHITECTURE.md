@@ -121,6 +121,8 @@ Copy `.env.example` → `.env` (git-ignored). Compose refuses to start if the DB
 | `SEARCH_RATE_LIMIT_MAX` / `SEARCH_RATE_LIMIT_WINDOW_SECONDS` | backend | `60` / `60` | Per user (or the admin key); `0` disables. |
 | `SEARCH_CANDIDATE_POOL` / `SEARCH_RRF_K` / `SEARCH_HNSW_EF_SEARCH` / `SEARCH_STATEMENT_TIMEOUT_MS` | backend | `50` / `60` / `64` / `5000` | Hybrid pools, RRF constant, HNSW search breadth, query timeout. |
 | `MATCHING_INTERVAL_SECONDS` | matching-worker | `86400` | Scheduled reconciliation interval (60 – 604800). |
+| `MATCHING_REQUEST_COALESCE_SECONDS` | backend | `10` | Phase 15D: profile edits within this window become one creator matching request (0 – 300). |
+| `MATCHING_REQUEST_BATCH` / `MATCHING_REQUEST_MAX_ATTEMPTS` | matching-worker | `20` / `3` | Requests claimed per poll (leased, `SKIP LOCKED`); attempts before `failed` (backoff 60 s × attempt). |
 | `MATCHING_EMBEDDING_TIMEOUT_SECONDS` | matching-worker | `60` | `/embed-documents` timeout; `QUERY_EMBEDDING_URL` empty = no creator/event embeddings (semantic recorded as missing). |
 | `LEADS_RATE_LIMIT_MAX` / `LEADS_RATE_LIMIT_WINDOW_SECONDS` | backend | `120` / `60` | Lead reads + feedback per creator; `0` disables. |
 | `CONTACTS_RATE_LIMIT_MAX` / `CONTACTS_RATE_LIMIT_WINDOW_SECONDS` | backend | `30` / `60` | Brand-contact reads per creator; `0` disables. |
@@ -154,6 +156,10 @@ Copy `.env.example` → `.env` (git-ignored). Compose refuses to start if the DB
 | `CONTENT_FETCH_ENABLED` / `CONTENT_FETCH_BATCH` / `CONTENT_MAX_AGE_DAYS` / `CONTENT_MAX_ATTEMPTS` / `CONTENT_RETRY_BACKOFF_SECONDS` | rss-worker | `true` / `15` / `21` / `3` / `3600` | Phase 15C full-text enrichment after each crawl (robots.txt, SSRF-safe, paywalled text never stored). |
 | `RESEARCH_ENABLED` / `RESEARCH_INTERVAL_SECONDS` / `RESEARCH_PLAN_INTERVAL_SECONDS` / `RESEARCH_TASKS_PER_CYCLE` | research-worker | `true` / `900` / `3600` / `4` | Phase 15C continuous research: planner + leased task queue. |
 | `RESEARCH_AGENT_PROVIDER` | research-worker | `off` | `ollama`: bounded discovery-agent follow-up when a workflow finds nothing. |
+| `RESEARCH_FAIR_SHARES` | research-worker | `urgent:4,enrichment:2,discovery:2,sources:1` | Phase 15D group shares (smooth weighted round-robin; empty groups give their turn away). |
+| `RESEARCH_PRIORITY_AGING_PER_HOUR` / `RESEARCH_PRIORITY_AGING_MAX` / `RESEARCH_URGENT_PRIORITY` | research-worker | `1.0` / `40` / `90` | Waiting-time priority bonus within a group; tasks at/above the urgent priority (admin requests) bypass the shares. |
+| `RESEARCH_EMPTY_STREAK_PAUSE` / `RESEARCH_EMPTY_PAUSE_MAX_FACTOR` | research-worker | `3` / `4` | Consecutive no-finding tasks that double the cycle interval, and its cap. |
+| `RESEARCH_NICHE_COLD_START` | research-worker | `true` | Label-only category research below the aggregation threshold (no creator data in the query). |
 | `BRAND_DISCOVERY_ENABLED` | article-processor | `true` | Phase 15A continuous brand discovery after each processing cycle. |
 | `BRAND_DISCOVERY_MIN_REGISTER_SCORE` / `BRAND_DISCOVERY_MIN_SCORE_SHORT_NAMES` | article-processor | `4` / `5` | Rule points (not probabilities); part of the versioned policy (`bd1-…`), changing them re-queues evaluated candidates. |
 | `BRAND_DISCOVERY_EVALUATE_BATCH` / `BRAND_DISCOVERY_RELINK_BATCH` | article-processor | `200` / `200` | Bounded work per cycle (candidates / articles). |

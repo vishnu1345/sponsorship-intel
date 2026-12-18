@@ -95,6 +95,15 @@ _Moved verbatim from the former CLAUDE.md._
     a semantic diff; creators in the `contacted`/`awaiting_reply`/`interested` CRM stages are deliberately not re-notified.
   - **Operations:** no retention for digests/notifications/deliveries; a single poll tick (default 60 s) bounds delivery
     precision; no metrics/alerting beyond logs and the delivery tables; timezone names come from the platform tz database.
+- **Pipeline reliability (Phase 15D, phase-15d):**
+  - The research agent reads page dates from `article:published_time` / `<time>` only (not JSON-LD); such pages are
+    rejected on the agent path. The local model needs ~2.5 GB free Docker memory; on a 4 GB VM it can be OOM-killed
+    (seen during verification: Ollama HTTP 500, gate opened, no doomed retries).
+  - Provider gates are per process and in memory; matching-request latency is at least the coalesce window plus the
+    poll interval; global discovery (priority 30) overtakes fresh niche tasks only after ~15 h of aging.
+  - Semantic threshold comparison uses 14 synthetic events / 45 pairs (8 held out); not live accuracy.
+  - Synthetic marking is manual; legacy dev accounts are unmarked pending an owner decision.
+  - `next dev` instant-navigation validation notices on `/admin/signals` and `/admin/research` (dev-only).
 - **Research, sources, quality (Phase 15C, phase-15c):**
   - Signal/audience/relevance cues are English lexicons; passive ambassador phrasing, "co-branded campaign" and
     first-product launches are missed; multilingual articles are not classified. Measured only on a synthetic,

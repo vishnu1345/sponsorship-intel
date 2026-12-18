@@ -98,6 +98,14 @@ docker compose --profile search up -d searxng          # private SearXNG; then S
 docker compose exec research-worker python -m app.workers.research_worker --once
 docker compose exec backend python -m app.evaluation.quality [--json]
 docker compose exec backend pytest -q tests/test_phase15c.py tests/test_evaluation_quality.py
+# Pipeline reliability (see phase-15d). Two documented configurations over the same compose file (later --env-file wins):
+docker compose --env-file .env --env-file config/minimal.env up -d            # deterministic only: no Ollama/SearXNG, console email
+docker compose --env-file .env --env-file config/full-intelligence.env up -d  # + profiles llm,search; local LLM fallbacks + research agent
+docker compose --env-file .env --env-file config/full-intelligence.env run --rm research-worker python -m app.workers.research_worker --once
+#   (Ollama needs ~2.5 GB free for qwen3:1.7b at OLLAMA_NUM_CTX=8192; on a 4 GB Docker VM pass -e OLLAMA_NUM_CTX=4096..6144)
+docker compose exec backend python -m app.admin_cli mark-synthetic --email x@example.com   # also unmark-synthetic, list-synthetic (audited)
+docker compose exec matching-worker sh -c 'cd /app && python -m app.evaluation.quality --embeddings http://article-processor:8001 --thresholds 35,40,45,50,55'
+docker compose exec backend pytest -q tests/test_phase15d.py
 
 # Discovery agent (see "Phase 7"; manual only)
 docker compose --profile llm up -d ollama && docker compose exec ollama ollama pull qwen3:1.7b
