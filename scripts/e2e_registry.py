@@ -63,13 +63,13 @@ def main() -> None:
     check("GET /sources with wrong key -> 401", s == 401, d)
     s, d, _ = admin("GET", "/sources?page_size=10")
     names = sorted(x["name"] for x in d["items"]) if s == 200 else []
-    check("GET /sources lists the 3 seed sources", s == 200 and d["total"] >= 3
+    check("GET /sources lists the seed sources", s == 200 and d["total"] >= 3
           and {"Financial Express", "Social Samosa", "The Hindu: Business"} <= set(names), d)
     s, d, _ = admin("GET", "/sources?source_type=rss&is_active=true")
     check("GET /sources?source_type=rss -> RSS only", s == 200 and all(x["source_type"] == "rss" for x in d["items"]), d)
-    fe = next(x for x in admin("GET", "/sources?source_type=news_website")[1]["items"] if x["name"] == "Financial Express")
+    fe = next(x for x in admin("GET", "/sources?source_type=sitemap")[1]["items"] if x["name"] == "Financial Express")
     s, d, _ = admin("GET", f"/sources/{fe['id']}")
-    check("GET /sources/{id}", s == 200 and d["source_url"] == "https://www.financialexpress.com/", d)
+    check("GET /sources/{id}", s == 200 and d["source_url"] == "https://www.financialexpress.com/news-sitemap.xml", d)
 
     # --- admin: create + duplicate + disable ---
     tag = secrets.token_hex(4)

@@ -217,7 +217,7 @@ jobs:
           docker compose exec -T backend python -m app.seed
           docker compose exec -T backend python -m app.seed | tee seed-second-run.txt
           grep -q "brands: created=0, updated=0, unchanged=3" seed-second-run.txt
-          grep -q "sources: created=0, updated=0, unchanged=3" seed-second-run.txt
+          grep -q "sources: created=0, updated=0, unchanged=10" seed-second-run.txt
           grep -q "niches: created=0, unchanged=28" seed-second-run.txt
           grep -q "brand_niches: created=0, unchanged=4" seed-second-run.txt
           grep -q "brand_contacts: created=0, unchanged=7, skipped=0" seed-second-run.txt
