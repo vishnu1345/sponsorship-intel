@@ -397,6 +397,9 @@ def test_llm_fallback_for_uncertain_pairs_and_unavailable_provider():
     assert r2.llm_failures == 1
     assert q("SELECT needs_classification FROM article_signals")[0][0] is False  # gave up after 2 attempts
     # a working provider later (classification version unchanged): a reclassify job may use it
+    from app import providers
+
+    providers.reset_gates()  # "later": the provider gate's cooldown has elapsed (Phase 15D)
     ok = MockProvider([llm_text('{"signal_type": "influencer_campaign", "brand_role": "primary", "evidence_quote": '
                                 '"She said Zentrova will rely more on creators this summer.", '
                                 '"explicit_open_call": false}')])

@@ -17,6 +17,7 @@ recently is not re-planned (cooldown, doubled for every consecutive empty result
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -45,11 +46,13 @@ class PlanReport:
     planned: dict[str, int] = field(default_factory=dict)
     skipped_cooldown: int = 0
     skipped_active: int = 0
+    skipped_no_search: int = 0
     queue_full: bool = False
 
     def as_dict(self) -> dict:
         return {"planned": self.planned, "skipped_cooldown": self.skipped_cooldown,
-                "skipped_active": self.skipped_active, "queue_full": self.queue_full}
+                "skipped_active": self.skipped_active, "skipped_no_search": self.skipped_no_search,
+                "queue_full": self.queue_full}
 
 
 @dataclass(frozen=True)
@@ -87,23 +90,46 @@ def enqueue(s: Session, p: Proposal, *, origin: str, requested_by: str | None = 
            "by": requested_by}).scalar()
 
 
-def category_demand(s: Session, k: int) -> list[dict]:
-    """Per category: creators (k-anonymous: categories below k are dropped) and their active leads."""
+_DEMAND = """
+    WITH c AS (SELECT cp.id, unnest(cp.categories) AS category FROM creator_profiles cp JOIN users u ON u.id = cp.user_id
+               WHERE cp.onboarding_completed_at IS NOT NULL AND u.is_active AND NOT u.is_synthetic)
+    SELECT c.category, count(DISTINCT c.id) AS creators,
+           count(l.id) FILTER (WHERE l.status = 'active') AS active_leads
+    FROM c LEFT JOIN leads l ON l.creator_id = c.id
+    GROUP BY c.category
+"""
+_KEYWORD_SAFE = re.compile(r"^[a-z0-9][a-z0-9 &+-]{1,28}[a-z0-9]$")
+
+
+def category_demand(s: Session, k: int, *, include_small: bool = False) -> list[dict]:
+    """Per category: genuine creators (synthetic accounts excluded) and their active leads. `aggregated` is True
+    only for categories with >= k creators (k-anonymous). Categories below k are returned only with
+    include_small=True, and their counts never leave the planner (cold-start tasks carry the label only)."""
+    out = []
+    for r in s.execute(text(_DEMAND)).all():
+        if r.category not in CATEGORY_LABELS or (r.creators < k and not include_small):
+            continue
+        out.append({"category": r.category, "creators": r.creators, "aggregated": r.creators >= k,
+                    "leads_per_creator": round(r.active_leads / r.creators, 2)})
+    return out
+
+
+def shared_keywords(s: Session, category: str, k: int, limit: int = 2) -> list[str]:
+    """Keywords that at least k distinct genuine creators of the category chose (an aggregate, never one
+    creator's own words), restricted to plain short terms."""
     rows = s.execute(text("""
-        WITH c AS (SELECT cp.id, unnest(cp.categories) AS category FROM creator_profiles cp
-                   WHERE cp.onboarding_completed_at IS NOT NULL)
-        SELECT c.category, count(DISTINCT c.id) AS creators,
-               count(l.id) FILTER (WHERE l.status = 'active') AS active_leads
-        FROM c LEFT JOIN leads l ON l.creator_id = c.id
-        GROUP BY c.category
-    """)).all()
-    return [{"category": r.category, "creators": r.creators, "leads_per_creator": round(r.active_leads / r.creators, 2)}
-            for r in rows if r.creators >= k and r.category in CATEGORY_LABELS]
+        SELECT lower(trim(kw)) AS kw, count(DISTINCT cp.id) AS n
+        FROM creator_profiles cp JOIN users u ON u.id = cp.user_id, unnest(cp.keywords) kw
+        WHERE :c = ANY(cp.categories) AND cp.onboarding_completed_at IS NOT NULL AND u.is_active
+          AND NOT u.is_synthetic
+        GROUP BY 1 HAVING count(DISTINCT cp.id) >= :k ORDER BY 2 DESC, 1 LIMIT 10"""), {"c": category, "k": k})
+    return [r.kw for r in rows if _KEYWORD_SAFE.match(r.kw)][:limit]
 
 
 def proposals(s: Session, st: ResearchSettings, now: datetime) -> list[Proposal]:
     out: list[Proposal] = []
-    demand = {d["category"]: d for d in category_demand(s, st.research_demand_min_count)}
+    demand = {d["category"]: d for d in category_demand(s, st.research_demand_min_count,
+                                                        include_small=st.research_niche_cold_start)}
     # 1. events waiting for corroboration / identity confirmation (most direct path to new opportunities)
     for r in s.execute(text("""
             SELECT e.id, e.brand_id, b.name, e.signal_type, e.decision_reasons, e.first_seen_at
@@ -154,13 +180,20 @@ def proposals(s: Session, st: ResearchSettings, now: datetime) -> list[Proposal]
                              "newest_evidence": r.newest.isoformat() if r.newest else None},
                             brand_id=r.brand_id, event_id=r.id))
     # 5. underserved creator categories (aggregate demand; one task per category serves every such creator)
+    #    Phase 15D cold start: a category with even one genuine creator gets a task built from its PUBLIC
+    #    taxonomy label only (no counts, no keywords); one task per category per week serves every creator in it.
     for cat, d in sorted(demand.items(), key=lambda kv: (kv[1]["leads_per_creator"], -kv[1]["creators"])):
         if d["leads_per_creator"] >= 3:
             continue
         week = now.strftime("%G-W%V")
-        out.append(Proposal("niche_discovery", f"niche:{cat}:{week}", 45 + min(25, d["creators"]),
-                            {"category": cat, "label": CATEGORY_LABELS[cat],
-                             "demand": {"creators": d["creators"], "leads_per_creator": d["leads_per_creator"]}}))
+        if d["aggregated"]:
+            params = {"category": cat, "label": CATEGORY_LABELS[cat],
+                      "demand": {"creators": d["creators"], "leads_per_creator": d["leads_per_creator"]},
+                      "keywords": shared_keywords(s, cat, st.research_demand_min_count)}
+            prio = 45 + min(25, d["creators"])
+        else:
+            params, prio = {"category": cat, "label": CATEGORY_LABELS[cat], "cold_start": True}, 45
+        out.append(Proposal("niche_discovery", f"niche:{cat}:{week}", prio, params))
     # 6. global discovery: always planned (demand may be empty); rotates through generic queries
     day = now.toordinal()
     for i in range(2):
@@ -178,12 +211,18 @@ def proposals(s: Session, st: ResearchSettings, now: datetime) -> list[Proposal]
     return out
 
 
-def plan(s: Session, st: ResearchSettings, now: datetime | None = None) -> PlanReport:
-    """Caller commits."""
+def plan(s: Session, st: ResearchSettings, now: datetime | None = None, *, search_available: bool = True) -> PlanReport:
+    """Caller commits. Without a search provider, kinds that need search are not proposed (no churn of tasks
+    that could only end 'skipped')."""
+    from app.research.scheduling import SEARCH_KINDS
+
     now = now or datetime.now(UTC)
     report = PlanReport()
     queued = s.execute(text("SELECT count(*) FROM research_tasks WHERE status IN ('queued', 'running')")).scalar_one()
     for p in sorted(proposals(s, st, now), key=lambda p: -p.priority):
+        if not search_available and p.kind in SEARCH_KINDS:
+            report.skipped_no_search += 1
+            continue
         if queued >= st.research_max_queued:
             report.queue_full = True
             break

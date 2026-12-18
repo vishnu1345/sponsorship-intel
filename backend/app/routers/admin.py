@@ -28,6 +28,7 @@ X-Admin-API-Key routes remain for scripts and are not used by the browser.
     POST /admin/research/tasks/{id}/cancel      queued tasks only, audited
     GET  /admin/source-health                   per-source crawl state, errors, rate limits, full-text coverage,
                                                 research proposals
+    GET  /admin/pipeline-health                 provider status, creator match queue/latency, research fairness
     GET  /admin/identity/duplicates             suspected duplicate brands with basis; GET /admin/identity/merges
     POST /admin/identity/merge {source_brand_id, target_brand_id, notes?}   audited consolidation (no deletion)
 """
@@ -68,7 +69,10 @@ def overview(admin: AdminUser, db: DbSession) -> dict:
     active = db.scalars(select(AdminJob).where(AdminJob.status.in_(("queued", "running")))).all()
     return {"brands": {"total": count(Brand), "active": count(Brand, Brand.is_active.is_(True))},
             "sources": {"total": count(Source), "active": count(Source, Source.is_active.is_(True))},
-            "creators": count(User, User.is_active.is_(True)), "administrators": count(User, User.is_admin.is_(True)),
+            # Phase 15D: genuine accounts only; synthetic/test accounts are reported separately
+            "creators": count(User, User.is_active.is_(True), User.is_synthetic.is_(False)),
+            "synthetic_accounts": count(User, User.is_synthetic.is_(True)),
+            "administrators": count(User, User.is_admin.is_(True)),
             "active_jobs": [jobs.job_out(j) for j in active]}
 
 
@@ -477,6 +481,14 @@ def source_health(admin: AdminUser, db: DbSession) -> dict:
     from app.research import views
 
     return {"items": views.source_health(db)}
+
+
+@router.get("/pipeline-health")
+def pipeline_health(admin: AdminUser, db: DbSession) -> dict:
+    """Phase 15D: provider status, creator match queue and research scheduling fairness (aggregates only)."""
+    from app.research import views
+
+    return views.pipeline_health(db)
 
 
 @router.get("/identity/duplicates")

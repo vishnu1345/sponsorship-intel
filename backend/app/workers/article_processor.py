@@ -83,6 +83,13 @@ def run(settings: ProcessingSettings, *, once: bool, stop: threading.Event, max_
     try:
         if not wait_until_ready(engine, stop, settings.processing_startup_timeout_seconds):
             return 0 if stop.is_set() else 1
+        from app.providers import register_startup
+
+        register_startup(sessions, "article-processor",
+                         ollama=any(getattr(x, attr, "off") == "ollama" for x, attr in (
+                             (signal_settings, "signals_llm_provider"),
+                             (discovery_settings, "brand_enrichment_llm_provider"))),
+                         search=getattr(discovery_settings, "search_provider", "disabled") != "disabled")
 
         def build(version: EmbeddingVersionInfo | None) -> ArticleProcessor | None:
             if version is None:

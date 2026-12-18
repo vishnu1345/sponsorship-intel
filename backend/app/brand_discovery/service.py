@@ -515,15 +515,22 @@ class BrandDiscoveryService:
             return {**cached, "cache_key": key, "cached": True}
         if report.llm_calls >= self.settings.brand_enrichment_llm_max_calls:
             return {"status": "error", "error": "budget_exhausted"}
-        report.llm_calls += 1
         from app.agents.llm import LLMError
+        from app.providers import gate, is_provider_failure
 
+        g = gate("ollama")
+        if not g.allow():  # Phase 15D: provider down/cooling down: retried next cycle, no failing call
+            return {"status": "error", "error": "provider_unavailable"}
+        report.llm_calls += 1
         try:
             value = enrich.llm_industry(provider, name, contexts, industries,
                                         self.settings.brand_enrichment_llm_timeout_seconds)
         except LLMError as exc:
             report.llm_failures += 1
+            if is_provider_failure(exc):
+                g.failure(exc.message)
             return {"status": "error", "error": sanitize(exc.message, 120)}
+        g.success()
         result = {"status": "ok", "industry": value, "model": provider.model}
         with self.sessions() as s, s.begin():
             s.execute(text("""

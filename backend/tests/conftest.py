@@ -70,6 +70,10 @@ def _migrated_database() -> Iterator[None]:
 def _clean_state() -> Iterator[None]:
     reset_database(get_engine())
     limiter.reset()
+    from app import providers
+
+    providers.reset_gates()  # Phase 15D circuit breakers are per process: no state leaks between tests
+    providers.configure(None, "test")
     yield
 
 

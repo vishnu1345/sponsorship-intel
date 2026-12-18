@@ -125,3 +125,42 @@ def merges(s: Session, limit: int = 50) -> list[dict]:
         ORDER BY m.created_at DESC LIMIT :n"""), {"n": limit}).all()
     return [dict(r._mapping) | {"id": str(r.id), "source_brand_id": str(r.source_brand_id),
                                 "target_brand_id": str(r.target_brand_id)} for r in rows]
+
+
+def pipeline_health(s: Session) -> dict:
+    """Phase 15D: provider states (as the workers last reported them), creator match request queue and latency,
+    and research scheduling fairness. Aggregates only: no creator identities."""
+    from app.providers import provider_states
+    from app.research.scheduling import GROUPS, STATE_KEY
+
+    req = s.execute(text("""
+        SELECT count(*) FILTER (WHERE status = 'pending') AS pending,
+               count(*) FILTER (WHERE status = 'running') AS running,
+               count(*) FILTER (WHERE status = 'done' AND finished_at > now() - interval '24 hours') AS done_24h,
+               count(*) FILTER (WHERE status = 'failed' AND finished_at > now() - interval '24 hours') AS failed_24h,
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - requested_at))
+                   FILTER (WHERE status = 'done' AND finished_at > now() - interval '24 hours') AS p50_s,
+               percentile_cont(0.9) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - requested_at))
+                   FILTER (WHERE status = 'done' AND finished_at > now() - interval '24 hours') AS p90_s
+        FROM creator_match_requests""")).mappings().one()
+    queued = s.execute(text("""
+        SELECT kind, count(*) AS n, extract(epoch FROM now() - min(created_at)) AS oldest_s
+        FROM research_tasks WHERE status = 'queued' GROUP BY kind""")).all()
+    finished = s.execute(text("""
+        SELECT kind, count(*) FROM research_tasks WHERE finished_at > now() - interval '24 hours'
+        GROUP BY kind""")).all()
+    groups: dict = {}
+    for kind, n, oldest in queued:
+        g = groups.setdefault(GROUPS.get(kind, "enrichment"), {"queued": 0, "oldest_queued_hours": 0.0,
+                                                              "finished_24h": 0})
+        g["queued"] += n
+        g["oldest_queued_hours"] = max(g["oldest_queued_hours"], round(float(oldest) / 3600, 1))
+    for kind, n in finished:
+        groups.setdefault(GROUPS.get(kind, "enrichment"), {"queued": 0, "oldest_queued_hours": 0.0,
+                                                          "finished_24h": 0})["finished_24h"] += n
+    fair = s.execute(text("SELECT value FROM pipeline_state WHERE key = :k"), {"k": STATE_KEY}).scalar() or {}
+    return {
+        "providers": provider_states(s),
+        "matching_requests": {k: (round(float(v), 1) if isinstance(v, float) else v) for k, v in req.items()},
+        "research_groups": groups, "research_served_total": fair.get("served", {}),
+    }

@@ -85,6 +85,10 @@ def run(settings: ResearchSettings, *, once: bool, force_plan: bool, stop: threa
         if not wait_until_ready(engine, stop, 300):
             return 0 if stop.is_set() else 1
         sessions = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
+        from app.providers import register_startup
+
+        register_startup(sessions, "research-worker", ollama=settings.research_agent_provider == "ollama",
+                         search=settings.search_provider != "disabled")
         fetcher, robots = build_web(settings)
         search = build_search(settings, sessions)
         service = ResearchService(sessions, settings, search=search, fetcher=fetcher, robots=robots, stop=stop,
@@ -101,7 +105,15 @@ def run(settings: ResearchSettings, *, once: bool, force_plan: bool, stop: threa
                     service.run_cycle()
             except Exception:  # noqa: BLE001: database hiccup; next cycle retries
                 logger.exception(kv("research.cycle.error"))
-            jobs.wait_and_run(stop, settings.research_interval_seconds, sessions,
+            factor = 1
+            try:
+                factor = service.idle_factor()
+            except Exception:  # noqa: BLE001
+                logger.exception(kv("research.idle_factor.error"))
+            if factor > 1:
+                logger.info(kv("research.idle_backoff", factor=factor,
+                               reason="consecutive empty results (RESEARCH_EMPTY_STREAK_PAUSE)"))
+            jobs.wait_and_run(stop, settings.research_interval_seconds * factor, sessions,
                               {"research_plan": lambda p: _plan_job(service, p)})
         return 0
     finally:

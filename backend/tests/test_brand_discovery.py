@@ -304,7 +304,12 @@ def test_unavailable_llm_keeps_brand_registered_and_gives_up_after_bounded_retri
     assert r.registered == ["Kestrel Nine"] and r.llm_failures == 1 and r.enriched == 0
     for _ in range(2):
         service(llm=down).run_cycle()
-    assert len(down.requests) == 3  # brand_enrichment_max_attempts
+    # 2 failing calls open the provider gate (Phase 15D); the 3rd attempt is skipped without a call but still counts,
+    # so enrichment stays bounded (brand_enrichment_max_attempts) even when the provider never recovers
+    assert len(down.requests) == 2
+    from app import providers
+
+    assert providers.gate("ollama").state == "open"
     assert q("SELECT enriched_at IS NOT NULL FROM brand_candidates WHERE status = 'registered'") == [(True,)]
     assert q("SELECT count(*) FROM brand_enrichments WHERE attribute = 'industry'")[0][0] == 0
 

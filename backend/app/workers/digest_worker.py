@@ -43,6 +43,9 @@ def run(settings: DigestSettings, *, once: bool, stop: threading.Event, user_id:
         sm = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
         provider = provider or build_provider(settings)
         logger.info(kv("digest.provider", provider=provider.name))
+        from app.providers import register_startup
+
+        register_startup(sm, "digest-worker", email_provider=provider.name)
         if force:
             outcome = service.generate_now(sm, settings, user_id, datetime.now(UTC))
             logger.info(kv("digest.manual", outcome=outcome))

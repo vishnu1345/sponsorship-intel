@@ -294,15 +294,22 @@ class SignalService:
             return {**cached, "cached": True}
         if report.llm_calls >= self.settings.signals_llm_max_calls:
             return {"status": "deferred", "error": "budget_exhausted"}
-        report.llm_calls += 1
         from app.agents.llm import LLMError
+        from app.providers import gate, is_provider_failure
 
+        g = gate("ollama")
+        if not g.allow():  # Phase 15D: provider down/cooling down: defer without a call (no attempt is used)
+            return {"status": "deferred", "error": "provider_unavailable"}
+        report.llm_calls += 1
         try:
             result = signal_llm.classify_with_llm(provider, forms.name, forms.forms, title, summary,
                                                   self.settings.signals_llm_timeout_seconds)
         except LLMError as exc:
             report.llm_failures += 1
+            if is_provider_failure(exc):
+                g.failure(exc.message)
             return {"status": "error", "error": sanitize(exc.message, 120)}
+        g.success()
         result = {"status": "ok", "model": provider.model, **result}
         with self.sessions() as s, s.begin():
             s.execute(text("""

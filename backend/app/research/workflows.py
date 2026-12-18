@@ -269,7 +269,9 @@ def niche_discovery(ctx: Context, task) -> WorkflowResult:
     label = str(task.params.get("label") or task.params.get("category") or "")[:60]
     if not label:
         return WorkflowResult("skipped", "no category")
-    stats = search_and_ingest(ctx, [f"{label} brand influencer campaign India", f"{label} brand launches campaign"])
+    keywords = [str(k)[:30] for k in (task.params.get("keywords") or [])][:1]  # k-anonymous aggregate only
+    second = f"{label} {keywords[0]} brand campaign" if keywords else f"{label} brand launches campaign"
+    stats = search_and_ingest(ctx, [f"{label} brand influencer campaign India", second])
     return _result(stats, f"for {label} creators")
 
 

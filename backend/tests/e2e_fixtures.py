@@ -9,7 +9,7 @@ Everything created here is invented: brands on *.example.com, articles on fixtur
     python -m tests.e2e_fixtures rematch     # rerun matching (must not change CRM data)
 
 Test-only credentials come from the environment: E2E_PASSWORD (required for `load`), E2E_CREATOR_A_EMAIL,
-E2E_CREATOR_B_EMAIL (defaults below).
+E2E_CREATOR_B_EMAIL, E2E_ADMIN_EMAIL (defaults below; the admin is a SYNTHETIC administrator for the admin smoke spec).
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from app.db import get_engine, get_sessionmaker, normalize_database_url
 
 DEFAULT_A = "e2e-research-a@example.com"
 DEFAULT_B = "e2e-research-b@example.com"
+DEFAULT_ADMIN = "e2e-admin@example.com"
 
 
 def _db_url() -> str:
@@ -53,7 +54,7 @@ def _user(email: str, password: str, categories: list[str], keywords: list[str],
     now = datetime.now(UTC)
     with get_sessionmaker()() as s:
         u = User(email=email, hashed_password=hash_password(password), is_active=True, terms_accepted_at=now,
-                 terms_version=CURRENT_TERMS_VERSION)
+                 terms_version=CURRENT_TERMS_VERSION, is_synthetic=True)  # Phase 15D marker
         s.add(u)
         s.flush()
         handle = email.split("@")[0].replace("-", "_")[:30]
@@ -63,6 +64,16 @@ def _user(email: str, password: str, categories: list[str], keywords: list[str],
         s.flush()
         for slug in niches:
             s.add(CreatorNiche(creator_profile_id=p.id, niche_id=s.query(Niche.id).filter(Niche.slug == slug).scalar()))
+        s.commit()
+
+
+def _admin(email: str, password: str) -> None:
+    """A SYNTHETIC administrator; the web app requires a creator profile for every signed-in user."""
+    from app.models import User
+
+    _user(email, password, ["lifestyle"], [], [])
+    with get_sessionmaker()() as s:
+        s.query(User).filter(User.email == email).update({User.is_admin: True})
         s.commit()
 
 
@@ -120,6 +131,7 @@ def load() -> None:
 
     _user(os.environ.get("E2E_CREATOR_A_EMAIL", DEFAULT_A), password, ["beauty"], ["sunscreen", "serum"], ["skincare"])
     _user(os.environ.get("E2E_CREATOR_B_EMAIL", DEFAULT_B), password, ["technology"], ["earbuds"], [])
+    _admin(os.environ.get("E2E_ADMIN_EMAIL", DEFAULT_ADMIN), password)
     rematch()
     with get_sessionmaker()() as s:
         n = s.scalar(text("SELECT count(*) FROM leads"))

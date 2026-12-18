@@ -259,8 +259,9 @@ def test_planner_dedups_cools_down_and_uses_only_aggregate_demand():
 
     for i in range(3):
         add_creator(f"b{i}@example.com", ["beauty"], keywords=["skincare"])
-    add_creator("solo@example.com", ["gaming"])  # below k: never visible
-    st = research_settings(research_demand_min_count=3)
+    add_creator("solo@example.com", ["gaming"])  # below k: never visible in aggregated tasks
+    # aggregation only; label-only cold-start tasks (Phase 15D) are covered in test_phase15d
+    st = research_settings(research_demand_min_count=3, research_niche_cold_start=False)
     with get_sessionmaker()() as s, s.begin():
         first = plan(s, st, NOW)
     with get_sessionmaker()() as s, s.begin():

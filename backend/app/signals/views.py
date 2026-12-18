@@ -11,6 +11,10 @@ from sqlalchemy.orm import Session
 
 from app.signals.service import STATE_KEY
 
+# Phase 15D: operational lead metrics count genuine creators only (synthetic/test accounts excluded)
+GENUINE_LEAD = ("l.creator_id IN (SELECT cp.id FROM creator_profiles cp JOIN users u ON u.id = cp.user_id "
+                "WHERE NOT u.is_synthetic)")
+
 
 def _jsonable(d: dict) -> dict:
     out = {}
@@ -59,7 +63,8 @@ def summary(s: Session) -> dict:
             SELECT count(*) FROM events WHERE decision_reasons::text LIKE '%suspected_duplicate_brand%'""")).scalar(),
         "leads": dict(s.execute(text("""
             SELECT l.status, count(*) FROM leads l JOIN events e ON e.id = l.event_id
-            WHERE e.review_source = 'auto_policy' GROUP BY 1""")).all()),
+            WHERE e.review_source = 'auto_policy' AND {GENUINE_LEAD} GROUP BY 1""".format(GENUINE_LEAD=GENUINE_LEAD)
+                                  )).all()),
         "last_cycle": {"at": last.updated_at.isoformat(), **last.value} if last else None,
     }
 
@@ -80,7 +85,7 @@ def list_events(s: Session, *, status: str | None, signal_type: str | None, revi
                e.decision_reasons, e.explicit_open_call, e.event_date, e.expires_at, e.first_seen_at, e.last_seen_at,
                e.evaluated_at, e.policy_version, e.audience, e.marketing_relevance,
                (SELECT count(*) FROM event_articles ea WHERE ea.event_id = e.id) AS articles,
-               (SELECT count(*) FROM leads l WHERE l.event_id = e.id) AS leads
+               (SELECT count(*) FROM leads l WHERE l.event_id = e.id AND {GENUINE_LEAD}) AS leads
         FROM events e JOIN brands b ON b.id = e.brand_id {where}
         ORDER BY e.last_seen_at DESC, e.id LIMIT :n OFFSET :o
     """), params).mappings().all()
@@ -103,7 +108,8 @@ def event_detail(s: Session, event_id: uuid.UUID) -> dict | None:
     decisions = s.execute(text("""
         SELECT created_at, previous_status, status, signal_type, evidence_confidence, reasons, policy_version, actor
         FROM event_decisions WHERE event_id = :e ORDER BY created_at DESC LIMIT 50"""), {"e": event_id}).mappings().all()
-    leads = dict(s.execute(text("SELECT status, count(*) FROM leads WHERE event_id = :e GROUP BY 1"),
+    leads = dict(s.execute(text(f"SELECT l.status, count(*) FROM leads l WHERE l.event_id = :e AND {GENUINE_LEAD} "
+                                "GROUP BY 1"),
                            {"e": event_id}).all())
     out = _jsonable({k: v for k, v in e.items() if k not in ("embedding_model", "embedding_model_revision")})
     return out | {"evidence": [_jsonable(dict(r)) for r in evidence],

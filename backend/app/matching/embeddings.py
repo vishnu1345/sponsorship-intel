@@ -60,15 +60,24 @@ def refresh(sessions: sessionmaker[Session], embedder: DocumentEmbedder, version
     with sessions() as s:
         todo = pending(s, kind, version, ids)
     report.pending = len(todo)
+    from app.providers import gate
+
+    g = gate("embeddings")  # Phase 15D: no repeated failing calls while the embedding service is down
     for start in range(0, len(todo), embedder.max_batch):
         batch = todo[start:start + embedder.max_batch]
+        if not g.allow():
+            report.failed += len(todo) - start
+            report.errors.append(f"embed {kind}: provider_unavailable")
+            break
         try:
             result = embedder.embed_documents([i.text for i in batch])  # no transaction open here
         except Exception as exc:
+            g.failure(type(exc).__name__)
             report.failed += len(batch)
             report.errors.append(f"embed {kind}: {type(exc).__name__}")
             logger.warning(kv("matching.embeddings.failed", kind=kind, rows=len(batch), error=type(exc).__name__))
             continue
+        g.success()
         if (result.model_name, result.model_revision) != (version.model_name, version.model_revision):
             raise IncompatibleEmbedding(f"embedder serves {result.model_name}@{result.model_revision[:12]}, "
                                         f"active version is {version.key}")

@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_USER_AGENT = ("SponsorshipIntelResearch/0.15 (+reads public news pages found via search; "
@@ -22,7 +22,18 @@ class ResearchSettings(BaseSettings):
     research_retry_backoff_seconds: int = Field(default=1800, ge=0, le=7 * 86_400)  # x 2^(attempts-1)
     research_lease_seconds: int = Field(default=900, ge=60, le=86_400)
     research_cooldown_hours: float = Field(default=72, ge=0, le=24 * 365)  # same dedup key finished recently
-    research_empty_streak_pause: int = Field(default=3, ge=1, le=100)  # consecutive empty results -> longer pause
+    # Phase 15D: after this many consecutive empty (no_finding) results the worker waits 2x its interval,
+    # after twice as many 4x (at most RESEARCH_EMPTY_PAUSE_MAX_FACTOR); any finding resets it.
+    research_empty_streak_pause: int = Field(default=3, ge=1, le=100)
+    research_empty_pause_max_factor: int = Field(default=4, ge=1, le=16)
+    # Phase 15D: fair scheduling (see app.research.scheduling)
+    research_fair_shares: str = Field(default="urgent:4,enrichment:2,discovery:2,sources:1", max_length=200)
+    research_priority_aging_per_hour: float = Field(default=1.0, ge=0, le=100)
+    research_priority_aging_max: int = Field(default=40, ge=0, le=100)
+    research_urgent_priority: int = Field(default=90, ge=1, le=100)
+    # Phase 15D: niches with fewer than RESEARCH_DEMAND_MIN_COUNT creators still get research from the public
+    # taxonomy label alone (no counts, no keywords); detailed (keyword) queries need the k-anonymous aggregate.
+    research_niche_cold_start: bool = True
     research_demand_min_count: int = Field(default=3, ge=1, le=1000)  # k-anonymity for demand aggregates
 
     # Per-task budgets (deterministic workflow)
@@ -43,6 +54,15 @@ class ResearchSettings(BaseSettings):
     search_max_attempts: int = Field(default=2, ge=1, le=5)
     search_min_interval_seconds: float = Field(default=2.0, ge=0, le=60)
     search_cache_ttl_hours: float = Field(default=24, ge=0, le=24 * 30)
+
+
+    @field_validator("research_fair_shares")
+    @classmethod
+    def _shares(cls, v: str) -> str:
+        from app.research.scheduling import parse_shares
+
+        parse_shares(v)
+        return v
 
 
 @lru_cache

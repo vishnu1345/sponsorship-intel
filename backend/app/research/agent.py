@@ -32,8 +32,10 @@ def run_agent_task(build_agent, ctx: workflows.Context, task) -> dict:
         return {"agent": "not_applicable"}
     agent = build_agent(brief)
     report = agent.run()
-    stats = {"agent_run_id": str(report.run_id), "agent_status": report.status, "ingested": 0, "rejected": {},
-             "article_ids": []}
+    stats = {"agent_run_id": str(report.run_id), "agent_status": report.status,
+             "agent_termination": report.termination_reason, "agent_error": (getattr(agent, "_error", None) or "")[:120]
+             or None, "ingested": 0, "rejected": {}, "article_ids": [],
+             "webpages_fetched": sum(1 for r in agent.ledger.evidence.values() if r.kind == "webpage")}
     name = (task.params or {}).get("brand_name") if task.kind == "event_investigation" else None
     for rec in agent.ledger.evidence.values():
         if rec.kind != "webpage":

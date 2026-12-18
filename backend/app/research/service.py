@@ -19,6 +19,7 @@ from app.crawler.logfmt import kv
 from app.research import workflows
 from app.research.config import ResearchSettings
 from app.research.planner import plan
+from app.research.scheduling import GROUPS, SEARCH_KINDS, claim_fair
 
 logger = logging.getLogger("app.research")
 
@@ -77,16 +78,37 @@ class ResearchService:
             logger.warning(kv("research.recovered", tasks=len(rows)))
         return len(rows)
 
+    def search_available(self) -> bool:
+        if self.search is None:
+            return False
+        gate = getattr(self.search, "gate", None)
+        return gate is None or gate.allow()
+
     def claim(self) -> TaskRow | None:
+        """Fair claim (Phase 15D, app.research.scheduling). Without a usable search provider only tasks that need
+        no search are claimed; the others stay queued instead of failing or being skipped."""
+        allowed = None if self.search_available() else frozenset(GROUPS) - SEARCH_KINDS
+        if self.search is None:
+            allowed = None  # no provider configured at all: claim as before, workflows end 'skipped'
         with self.sessions() as s, s.begin():
-            r = s.execute(text("""
-                UPDATE research_tasks SET status = 'running', attempts = attempts + 1, started_at = now(),
-                    lease_until = now() + make_interval(secs => :lease), error = NULL
-                WHERE id = (SELECT id FROM research_tasks WHERE status = 'queued' AND next_attempt_at <= now()
-                            ORDER BY priority DESC, created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-                RETURNING id, kind, brand_id, event_id, params, attempts
-            """), {"lease": self.settings.research_lease_seconds}).first()
+            r = claim_fair(s, self.settings, allowed_kinds=allowed)
         return TaskRow(r.id, r.kind, r.brand_id, r.event_id, r.params or {}, r.attempts) if r else None
+
+    def idle_factor(self) -> int:
+        """Back-off multiplier for the worker interval after a streak of empty results (RESEARCH_EMPTY_STREAK_PAUSE):
+        1 normally, 2 after `pause` consecutive no_finding results, 4 after 2x pause (capped)."""
+        pause = self.settings.research_empty_streak_pause
+        with self.sessions() as s:
+            recent = s.scalars(text("""
+                SELECT status FROM research_tasks WHERE status IN ('succeeded', 'no_finding', 'failed')
+                ORDER BY finished_at DESC, id LIMIT :n"""), {"n": pause * 4}).all()
+        streak = 0
+        for st in recent:
+            if st != "no_finding":
+                break
+            streak += 1
+        factor = 1 if streak < pause else 2 if streak < 2 * pause else 4
+        return min(factor, self.settings.research_empty_pause_max_factor)
 
     def _finish(self, task: TaskRow, status: str, result: dict, error: str | None = None) -> None:
         with self.sessions() as s, s.begin():
@@ -142,13 +164,23 @@ class ResearchService:
         from app.agents.orchestrator import AgentBusy
         from app.research.agent import brief_for, run_agent_task
 
+        from app.providers import gate
+
         if brief_for(task) is None:
+            return outcome, payload
+        g = gate("ollama")
+        if not g.allow():  # Phase 15D: model provider down or cooling down: no doomed agent run
+            payload["agent"] = "provider_unavailable"
             return outcome, payload
         try:
             stats = run_agent_task(self.agent_builder, ctx, task)
         except AgentBusy:
             payload["agent"] = "busy"
             return outcome, payload
+        if stats.get("agent_termination") == "model_error":
+            g.failure(stats.get("agent_error") or "model_error")
+        elif stats.get("agent_status"):
+            g.success()
         payload["agent"] = {k: v for k, v in stats.items() if k != "article_ids"}
         if stats.get("agent_run_id"):
             with self.sessions() as s, s.begin():
@@ -174,7 +206,8 @@ class ResearchService:
                     if not force and last_at and self.now() - last_at < timedelta(
                             seconds=self.settings.research_plan_interval_seconds):
                         return {"status": "not_due"}
-                    report = plan(s, self.settings, self.now()).as_dict()
+                    report = plan(s, self.settings, self.now(),
+                                  search_available=self.search is not None).as_dict()
                     s.execute(text("""
                         INSERT INTO pipeline_state (key, value, updated_at) VALUES ('research_last_plan',
                             CAST(:v AS jsonb), now())

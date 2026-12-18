@@ -92,12 +92,17 @@ class ResilientSearchProvider:
         self._last_call = None
         self._lock = threading.Lock()
         self.last_status: dict = {"status": "unused"}
+        from app.providers import gate
+
+        self.gate = gate("search")  # Phase 15D circuit breaker (shared per process)
 
     def search(self, query: str, k: int) -> list[SearchResult]:
         query = clean_query(query)
         if not query:
             raise SearchError("empty query")
         k = max(1, min(int(k), 20))
+        if not self.gate.allow():
+            raise SearchError("search provider is cooling down after repeated failures", transient=False)
         for attempt in range(1, self.max_attempts + 1):
             with self._lock:
                 if self._last_call is not None:
@@ -114,8 +119,13 @@ class ResilientSearchProvider:
                 if exc.transient and attempt < self.max_attempts:
                     self.sleep(self.backoff * attempt)
                     continue
+                from app.providers import is_provider_failure
+
+                if is_provider_failure(exc):
+                    self.gate.failure(str(exc))
                 raise
             self.last_status = {"status": "ok", "results": len(results), "at": datetime.now(UTC).isoformat()}
+            self.gate.success()
             return results
         raise SearchError("search failed")  # pragma: no cover (loop always returns or raises)
 
@@ -143,6 +153,7 @@ class CachedSearchProvider:
         self.ttl = timedelta(hours=ttl_hours)
         self.now = now
         self.hits = self.misses = 0
+        self.gate = getattr(inner, "gate", None)
 
     def _key(self, query: str, k: int) -> str:
         return "search:" + hashlib.sha256(f"{self.name}|{k}|{clean_query(query).lower()}".encode()).hexdigest()
