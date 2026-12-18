@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.agents.signals import CONFIRMABLE_SIGNAL_TYPES, SIGNAL_TYPES
 from app.db import normalize_database_url
-from app.models import DiscoveryCandidate, DiscoveryEvidence, Event, Lead, MatchingRun
+from app.models import DiscoveryCandidate, DiscoveryEvidence, Event, EventDecision, Lead, MatchingRun
 
 
 class ReviewError(ValueError):
@@ -41,7 +41,10 @@ def _clean_notes(notes: str | None) -> str | None:
 
 def accept_event(s: Session, event_id: uuid.UUID, *, signal_type: str, event_date: datetime | None = None,
                  expires_at: datetime | None = None, collaboration_confirmed: bool = False, unresolved: bool = False,
-                 min_audience_size: int | None = None, notes: str | None = None, now: datetime | None = None) -> Event:
+                 min_audience_size: int | None = None, notes: str | None = None, now: datetime | None = None,
+                 commit: bool = True, actor: str = "reviewer") -> Event:
+    """Manual decisions are sticky (review_source='manual'): the automatic eligibility policy (app.signals) never
+    changes them; `reconsider` (admin) hands an event back to automation."""
     event = s.get(Event, event_id, with_for_update=True)
     if event is None:
         raise ReviewError("event not found")
@@ -53,6 +56,7 @@ def accept_event(s: Session, event_id: uuid.UUID, *, signal_type: str, event_dat
         raise ReviewError("min audience size must be >= 0")
     if expires_at is not None and event_date is not None and expires_at < event_date:
         raise ReviewError("expires_at is before the event date")
+    previous = event.status
     event.status = "accepted"
     event.signal_type = signal_type
     if event_date is not None:
@@ -63,20 +67,33 @@ def accept_event(s: Session, event_id: uuid.UUID, *, signal_type: str, event_dat
     event.min_audience_size = min_audience_size
     event.review_notes = _clean_notes(notes)
     event.reviewed_at = now or datetime.now(UTC)
-    s.commit()
+    _manual(s, event, previous, actor)
+    if commit:
+        s.commit()
     return event
 
 
-def reject_event(s: Session, event_id: uuid.UUID, notes: str | None = None, now: datetime | None = None) -> Event:
+def reject_event(s: Session, event_id: uuid.UUID, notes: str | None = None, now: datetime | None = None,
+                 commit: bool = True, actor: str = "reviewer") -> Event:
     event = s.get(Event, event_id, with_for_update=True)
     if event is None:
         raise ReviewError("event not found")
+    previous = event.status
     event.status = "rejected"
     event.creator_collaboration_confirmed = False
     event.review_notes = _clean_notes(notes)
     event.reviewed_at = now or datetime.now(UTC)
-    s.commit()
+    _manual(s, event, previous, actor)
+    if commit:
+        s.commit()
     return event
+
+
+def _manual(s: Session, event: Event, previous: str, actor: str) -> None:
+    event.review_source, event.needs_evaluation = "manual", False
+    s.add(EventDecision(event_id=event.id, previous_status=previous, status=event.status,
+                        signal_type=event.signal_type, evidence_confidence=event.evidence_confidence,
+                        reasons=["manual_decision"], policy_version=None, actor=actor[:100]))
 
 
 def promote_candidate(s: Session, candidate: DiscoveryCandidate, now: datetime) -> uuid.UUID | None:
@@ -94,6 +111,7 @@ def promote_candidate(s: Session, candidate: DiscoveryCandidate, now: datetime) 
         if event is not None and event.status == "candidate":
             event.status, event.signal_type, event.reviewed_at = "accepted", candidate.signal_type, now
             event.review_notes = f"accepted via discovery candidate {candidate.id}"
+            event.review_source, event.needs_evaluation = "discovery_candidate", False
             if candidate.event_date is not None and event.event_date is None:
                 event.event_date, event.event_date_source = candidate.event_date, "discovery_evidence"
         if event is not None and event.status == "accepted" and candidate.sponsorship_confirmed \
@@ -111,7 +129,8 @@ def promote_candidate(s: Session, candidate: DiscoveryCandidate, now: datetime) 
                   event_date=candidate.event_date, event_date_source="discovery_evidence" if candidate.event_date else None,
                   creator_collaboration_confirmed=candidate.sponsorship_confirmed and
                   candidate.signal_type in CONFIRMABLE_SIGNAL_TYPES,
-                  reviewed_at=now, review_notes=f"created from accepted discovery candidate {candidate.id}")
+                  reviewed_at=now, review_notes=f"created from accepted discovery candidate {candidate.id}",
+                  review_source="discovery_candidate", needs_evaluation=False)
     s.add(event)
     s.flush()
     candidate.event_id = event.id

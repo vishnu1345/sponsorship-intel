@@ -15,6 +15,11 @@ X-Admin-API-Key routes remain for scripts and are not used by the browser.
     GET  /admin/brand-discovery/candidates      filter by status / q; reasons, scores, verification states
     GET  /admin/brand-discovery/candidates/{id} evidence mentions, decision log, enrichments
     POST /admin/brand-discovery/candidates/{id}/actions {action: reconsider|reject}   audited override
+    GET  /admin/signals                         Phase 15B summary: signals by type/strength/role, event eligibility
+                                                states, pending reasons, identity conflicts, errors, lead counts
+    GET  /admin/signals/events                  filter by status / signal_type / review_source / q
+    GET  /admin/signals/events/{id}             evidence (quotes, roles, methods), decision log, lead counts
+    POST /admin/signals/events/{id}/actions {action: accept|reject|reconsider, signal_type?, notes?}   audited
 """
 
 from __future__ import annotations
@@ -23,7 +28,7 @@ import uuid
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select
 
 from app import audit, jobs
@@ -151,6 +156,7 @@ class JobIn(BaseModel):
     kind: Literal[*ADMIN_JOB_KINDS]
     force: bool = False  # crawl only: ignore per-source minimum intervals/backoff (use sparingly)
     reconsider: bool = False  # brand_discovery only: re-evaluate every unresolved candidate
+    reclassify: bool = False  # event_signals only: re-classify every (article, brand) pair
 
 
 @router.post("/jobs", status_code=status.HTTP_202_ACCEPTED)
@@ -160,14 +166,18 @@ def create_job(body: JobIn, admin: AdminWrite, db: DbSession, response: Response
         raise HTTPException(422, detail="force applies to crawl jobs only")
     if body.reconsider and body.kind != "brand_discovery":
         raise HTTPException(422, detail="reconsider applies to brand_discovery jobs only")
-    params = {"force": True} if body.force else ({"reconsider": True} if body.reconsider else {})
+    if body.reclassify and body.kind != "event_signals":
+        raise HTTPException(422, detail="reclassify applies to event_signals jobs only")
+    params = {"force": True} if body.force else ({"reconsider": True} if body.reconsider else
+                                                  ({"reclassify": True} if body.reclassify else {}))
     try:
         job = jobs.enqueue(db, body.kind, params, admin.id)
     except jobs.ActiveJob as e:
         raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "job_already_active", "job_id": str(e.job_id),
                             "message": f"A {body.kind} job is already queued or running."}) from None
     audit.record(db, admin, "job.create", "job", job.id, {"kind": body.kind, "force": body.force,
-                                                          "reconsider": body.reconsider})
+                                                          "reconsider": body.reconsider,
+                                                          "reclassify": body.reclassify})
     db.commit()
     response.headers["Location"] = f"/admin/jobs/{job.id}"
     return jobs.job_out(job)
@@ -268,3 +278,72 @@ def brand_discovery_candidate_action(candidate_id: uuid.UUID, body: CandidateAct
     audit.record(db, admin, f"brand_candidate.{body.action}", "brand_candidate", candidate_id, {})
     db.commit()
     return views.candidate_detail(db, candidate_id)
+
+
+# ------------------------------------------------------------------------------ Phase 15B: signals / events
+EventStatus = Literal["candidate", "accepted", "rejected"]
+ReviewSource = Literal["manual", "auto_policy", "discovery_candidate", "unreviewed"]
+
+
+@router.get("/signals")
+def signals_summary(admin: AdminUser, db: DbSession) -> dict:
+    from app.signals import views
+    from app.signals.config import EligibilityPolicy, get_signal_settings
+
+    try:
+        settings = get_signal_settings()
+        policy, version = settings.policy.as_dict(), settings.classification_version
+    except Exception:  # noqa: BLE001: settings unavailable in this process; show defaults
+        policy, version = EligibilityPolicy().as_dict(), None
+    return views.summary(db) | {"policy": policy, "classification_version": version}
+
+
+@router.get("/signals/events")
+def signals_events(admin: AdminUser, db: DbSession, page: PageParam = DEFAULT_PAGE,
+                   page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+                   status_filter: Annotated[EventStatus | None, Query(alias="status")] = None,
+                   signal_type: Annotated[str | None, Query(pattern=r"^[a-z][a-z0-9_]{1,49}$")] = None,
+                   review_source: ReviewSource | None = None,
+                   q: Annotated[str | None, Query(max_length=100)] = None) -> dict:
+    from app.signals import views
+
+    items, total = views.list_events(db, status=status_filter, signal_type=signal_type, review_source=review_source,
+                                     q=q.strip() if q else None, limit=page_size, offset=(page - 1) * page_size)
+    return {"items": items, "total": total, "page": page, "page_size": page_size}
+
+
+@router.get("/signals/events/{event_id}")
+def signals_event(event_id: uuid.UUID, admin: AdminUser, db: DbSession) -> dict:
+    from app.signals import views
+
+    detail = views.event_detail(db, event_id)
+    if detail is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Event not found")
+    return detail
+
+
+class EventActionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["accept", "reject", "reconsider"]
+    signal_type: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{1,49}$")
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+@router.post("/signals/events/{event_id}/actions")
+def signals_event_action(event_id: uuid.UUID, body: EventActionIn, admin: AdminWrite, db: DbSession) -> dict:
+    """Optional correction (routine processing needs none). accept/reject are sticky manual decisions the automatic
+    policy never changes; reconsider hands the event back to the policy. Audited."""
+    from app.matching.review import ReviewError
+    from app.signals import views
+    from app.signals.service import override_event
+
+    try:
+        override_event(db, event_id, body.action, f"admin:{admin.id}", signal_type=body.signal_type, notes=body.notes)
+    except ReviewError as exc:
+        db.rollback()
+        code = status.HTTP_404_NOT_FOUND if "not found" in str(exc) else status.HTTP_422_UNPROCESSABLE_ENTITY
+        raise HTTPException(code, detail=str(exc)) from None
+    audit.record(db, admin, f"event.{body.action}", "event", event_id,
+                 {"signal_type": body.signal_type} if body.signal_type else {})
+    db.commit()
+    return views.event_detail(db, event_id)

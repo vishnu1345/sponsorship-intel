@@ -82,7 +82,8 @@ def load_event_facts(s: Session, event_ids: list[uuid.UUID] | None = None, *,
     events = s.execute(text(f"""
         SELECT e.id, e.brand_id, b.name, b.is_active, b.canonical_domain, e.status, e.origin, e.signal_type, e.name,
                e.description, e.first_seen_at, e.event_date, e.event_date_source, e.expires_at,
-               e.creator_collaboration_confirmed, e.has_unresolved_information, e.min_audience_size
+               e.creator_collaboration_confirmed, e.has_unresolved_information, e.min_audience_size,
+               e.observed_fact, e.explicit_open_call, e.evidence_confidence, e.review_source, b.verification_state
         FROM events e JOIN brands b ON b.id = e.brand_id WHERE {' AND '.join(where)} ORDER BY e.id"""), params).all()
     if not events:
         return {}
@@ -94,10 +95,22 @@ def load_event_facts(s: Session, event_ids: list[uuid.UUID] | None = None, *,
             WHERE t.classification_type = 'industry' AND t.is_active AND bc.brand_id = ANY(CAST(:b AS uuid[]))"""),
             {"b": brand_ids}):
         industries[bid][key] = label
+    # Phase 15B: industries / niches inferred automatically (rules or local LLM, Phase 15A) are kept apart so
+    # compatibility can weight them less than curated ones.
+    inferred_industries: dict = defaultdict(set)
+    for bid, key in s.execute(text("""SELECT brand_id, value FROM brand_enrichments
+                                      WHERE attribute = 'industry' AND status = 'inferred'
+                                        AND brand_id = ANY(CAST(:b AS uuid[]))"""), {"b": brand_ids}):
+        inferred_industries[bid].add(key)
     niches: dict = defaultdict(set)
-    for bid, nid in s.execute(text("""SELECT bn.brand_id, bn.niche_id FROM brand_niches bn JOIN niches n ON n.id = bn.niche_id
-                                      WHERE n.is_active AND bn.brand_id = ANY(CAST(:b AS uuid[]))"""), {"b": brand_ids}):
+    inferred_niches: dict = defaultdict(set)
+    for bid, nid, method in s.execute(text("""SELECT bn.brand_id, bn.niche_id, bn.assignment_method FROM brand_niches bn
+                                              JOIN niches n ON n.id = bn.niche_id
+                                              WHERE n.is_active AND bn.brand_id = ANY(CAST(:b AS uuid[]))"""),
+                                      {"b": brand_ids}):
         niches[bid].add(nid)
+        if method == "auto_inferred":
+            inferred_niches[bid].add(nid)
     names: dict = defaultdict(set)
     for bid, n in s.execute(text("""SELECT id, normalized_name FROM brands WHERE id = ANY(CAST(:b AS uuid[]))
                                     UNION ALL SELECT brand_id, normalized_alias FROM brand_aliases
@@ -145,11 +158,15 @@ def load_event_facts(s: Session, event_ids: list[uuid.UUID] | None = None, *,
 
     out = {}
     for (eid, bid, bname, bactive, _domain, status, origin, signal, name, desc, first_seen, event_date, date_source,
-         expires, confirmed, unresolved, min_aud) in events:
+         expires, confirmed, unresolved, min_aud, observed, open_call, confidence, review_source, verification) in events:
         items = tuple(sorted(evidence[eid].values(), key=lambda i: (i.published_at is None, i.published_at, str(i.ref_id))))
         out[eid] = EventFacts(eid, bid, bname, bactive, dict(industries[bid]), frozenset(niches[bid]), status, origin,
                               signal, name, desc, tuple(reviewed[eid]), first_seen, event_date, date_source, expires,
-                              confirmed, unresolved, min_aud, items)
+                              confirmed, unresolved, min_aud, items,
+                              observed_fact=observed, explicit_open_call=bool(open_call), evidence_confidence=confidence,
+                              review_source=review_source, brand_provisional=verification == "provisional",
+                              inferred_industries=frozenset(inferred_industries[bid] & set(industries[bid])),
+                              inferred_niche_ids=frozenset(inferred_niches[bid]))
     return out
 
 

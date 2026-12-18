@@ -11,7 +11,9 @@ never waits for this worker. Waits for PostgreSQL + the Alembic head, then loads
 embedding version (table embedding_versions) and spaCy ONCE; both are reloaded only when another embedding
 version is activated (`python -m app.embeddings activate`), detected at the start of every cycle.
 After every cycle it runs the Phase 15A brand discovery lifecycle (app/brand_discovery: candidates, automatic
-registration, enrichment, relinking of stored mentions) and, between cycles, queued `brand_discovery` admin jobs.
+registration, enrichment, relinking of stored mentions), then the Phase 15B signal pipeline (app/signals:
+classification, single-source events, automatic eligibility, rescore trigger) and, between cycles, queued
+`brand_discovery` / `event_signals` admin jobs.
 In scheduled mode it also serves query embeddings for search on QUERY_EMBEDDING_PORT (internal network). SIGTERM/SIGINT: the article being persisted finishes, the rest of the claimed
 batch is released to 'pending', sleeps are interrupted.
 Exit codes: 0 ok, 1 startup failure (config, database or model loading).
@@ -29,6 +31,8 @@ from sqlalchemy.orm import sessionmaker
 from app import jobs
 from app.brand_discovery.config import BrandDiscoverySettings, get_brand_discovery_settings
 from app.brand_discovery.service import BrandDiscoveryService
+from app.signals.config import SignalSettings, get_signal_settings
+from app.signals.service import SignalService
 from app.crawler.logfmt import kv
 from app.db import normalize_database_url
 from app.embeddings.server import ProviderHolder, QueryEmbeddingServer
@@ -62,7 +66,8 @@ def _active_version(sessions) -> EmbeddingVersionInfo | None:
 def run(settings: ProcessingSettings, *, once: bool, stop: threading.Event, max_batches: int | None = None,
         retry_failed: bool = False, reprocess_stale: bool = False,
         model_loader=load_models, discovery_settings: BrandDiscoverySettings | None = None,
-        discovery_factory=BrandDiscoveryService) -> int:
+        discovery_factory=BrandDiscoveryService, signal_settings: SignalSettings | None = None,
+        signal_factory=SignalService) -> int:
     engine = create_engine(normalize_database_url(settings.database_url), pool_pre_ping=True,
                            hide_parameters=True, pool_size=2, max_overflow=2)
     sessions = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
@@ -72,6 +77,9 @@ def run(settings: ProcessingSettings, *, once: bool, stop: threading.Event, max_
     if discovery_settings is not None and discovery_settings.brand_discovery_enabled:
         discovery = discovery_factory(sessions, discovery_settings, event_window_hours=settings.event_window_hours,
                                       stop=stop)
+    signals = None
+    if signal_settings is not None and signal_settings.signals_enabled:
+        signals = signal_factory(sessions, signal_settings, event_window_hours=settings.event_window_hours, stop=stop)
     try:
         if not wait_until_ready(engine, stop, settings.processing_startup_timeout_seconds):
             return 0 if stop.is_set() else 1
@@ -88,8 +96,7 @@ def run(settings: ProcessingSettings, *, once: bool, stop: threading.Event, max_
                                 detail=str(exc)[:300]))
                 return None
             holder.provider = embedder
-            if discovery is not None:
-                processor.after_batches = discovery.run_cycle
+            processor.after_batches = _after_batches(discovery, signals)
             return processor
 
         processor = build(_active_version(sessions))
@@ -124,9 +131,13 @@ def run(settings: ProcessingSettings, *, once: bool, stop: threading.Event, max_
                 processor = cycle(processor) or processor
             except Exception:  # e.g. database briefly unavailable: log, retry next interval
                 logger.exception(kv("processing.cycle.error"))
-            if discovery is not None:  # sleeps in slices; queued `brand_discovery` admin jobs run between them
-                jobs.wait_and_run(stop, settings.processing_interval_seconds, sessions, "brand_discovery",
-                                  lambda params: _discovery_job(discovery, params))
+            runners = {}  # sleeps in slices; queued admin jobs run between them
+            if discovery is not None:
+                runners["brand_discovery"] = lambda params: _discovery_job(discovery, params)
+            if signals is not None:
+                runners["event_signals"] = lambda params: _signals_job(signals, params)
+            if runners:
+                jobs.wait_and_run(stop, settings.processing_interval_seconds, sessions, runners)
             else:
                 stop.wait(settings.processing_interval_seconds)
         return 0
@@ -136,6 +147,31 @@ def run(settings: ProcessingSettings, *, once: bool, stop: threading.Event, max_
             server.server_close()
         engine.dispose()
         logger.info(kv("worker.stopped"))
+
+
+def _after_batches(discovery, signals):
+    """Discovery first (it registers brands and relinks mentions), then signals (they read the links)."""
+    if discovery is None and signals is None:
+        return None
+
+    def run_stages() -> dict:
+        reports = {}
+        for name, stage in (("brand_discovery", discovery), ("signals", signals)):
+            if stage is None:
+                continue
+            try:
+                reports[name] = stage.run_cycle()
+            except Exception as exc:  # one stage never blocks the other
+                logger.error(kv("processing.stage.failed", stage=name, error=type(exc).__name__))
+        return reports
+    return run_stages
+
+
+def _signals_job(signals: SignalService, params: dict):
+    report = signals.run_cycle(reclassify=bool(params.get("reclassify")))
+    if report.status == "busy":
+        return None, "busy", None
+    return {k: v for k, v in report.as_dict().items() if isinstance(v, (int, str, bool))}, None, None
 
 
 def _discovery_job(discovery: BrandDiscoveryService, params: dict):
@@ -172,12 +208,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     try:
         discovery_settings = get_brand_discovery_settings()
+        signal_settings = get_signal_settings()
     except Exception as exc:
         logger.error(kv("worker.config_error", error=type(exc).__name__, detail=str(exc).splitlines()[0]))
         return 1
     return run(settings, once=args.once, stop=stop, max_batches=args.max_batches,
                retry_failed=args.retry_failed, reprocess_stale=args.reprocess_stale,
-               discovery_settings=discovery_settings)
+               discovery_settings=discovery_settings, signal_settings=signal_settings)
 
 
 if __name__ == "__main__":

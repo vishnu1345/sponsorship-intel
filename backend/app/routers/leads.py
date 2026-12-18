@@ -201,7 +201,7 @@ def _lead_out(db: Session, lead: Lead, event: Event, brand: Brand, now: datetime
               rel: CreatorBrandRelationship | None = None) -> dict:
     b = lead.score_breakdown
     fresh = b.get("freshness", {})
-    kind = opportunity_kind(event.signal_type, event.creator_collaboration_confirmed)
+    kind = opportunity_kind(event.signal_type, event.creator_collaboration_confirmed, event.explicit_open_call)
     out = {
         "id": str(lead.id),
         "brand": {"id": str(brand.id), "name": brand.name, "website": brand.website, "logo_url": brand.logo_url},
@@ -219,7 +219,15 @@ def _lead_out(db: Session, lead: Lead, event: Event, brand: Brand, now: datetime
         "sponsorship_confirmed": bool(event.creator_collaboration_confirmed),
         "sponsorship_note": ("A reviewer confirmed from the evidence that the brand is explicitly seeking creator "
                              "collaboration." if event.creator_collaboration_confirmed else
+                             "The source explicitly invites creators to take part (detected automatically from the "
+                             "quoted text; not confirmed by a reviewer)." if event.explicit_open_call else
                              "Not confirmed: the evidence shows a brand signal, not that the brand wants to sponsor you."),
+        # Phase 15B: how the opportunity was established (separate from the ranking score)
+        "basis": {"observed_fact": event.observed_fact,
+                  "open_call_observed": bool(event.explicit_open_call),
+                  "selection": ("reviewer" if event.review_source in ("manual", "discovery_candidate")
+                                else "automatic" if event.review_source == "auto_policy" else None),
+                  "evidence_confidence": event.evidence_confidence},
         "reasons": b.get("explanations", []),
         "status": lead.status, "relevance_feedback": lead.relevance_feedback,
         "read": lead.read_at is not None, "read_at": lead.read_at.isoformat() if lead.read_at else None,

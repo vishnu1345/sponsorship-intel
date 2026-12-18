@@ -128,17 +128,20 @@ def poll_seconds() -> float:
         return 5.0
 
 
-def wait_and_run(stop, interval: float, session_factory, kind: str, runner) -> None:
+def wait_and_run(stop, interval: float, session_factory, kind: str | dict, runner=None) -> None:
     """Replaces the worker's plain `stop.wait(interval)`: sleeps in short slices (still interruptible by shutdown) and
-    runs any queued admin job of this kind between slices. The scheduled cycle therefore never overlaps a manual job."""
+    runs any queued admin job of this kind between slices. The scheduled cycle therefore never overlaps a manual job.
+    `kind` may be a {kind: runner} mapping when one worker serves several job kinds."""
     import time
+    runners = kind if isinstance(kind, dict) else {kind: runner}
     deadline = time.monotonic() + interval
     poll = poll_seconds()
     while not stop.is_set():
-        try:
-            run_pending(session_factory, kind, runner)
-        except Exception:  # noqa: BLE001: database briefly unavailable; retry next slice
-            pass
+        for job_kind, job_runner in runners.items():
+            try:
+                run_pending(session_factory, job_kind, job_runner)
+            except Exception:  # noqa: BLE001: database briefly unavailable; retry next slice
+                pass
         remaining = deadline - time.monotonic()
         if remaining <= 0 or stop.wait(min(poll, remaining)):
             return

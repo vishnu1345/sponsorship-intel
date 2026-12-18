@@ -2,7 +2,8 @@
 
 Conservative by construction:
   * only articles with a brand link (article_brands) are considered, per brand;
-  * a candidate needs >= 2 articles: a lone article never creates an event;
+  * a grouping needs >= 2 articles; since Phase 15B a lone article creates an event only when the signal
+    pipeline (app.signals) classified it as a commercial activity the brand is responsible for (allow_single);
   * an article joins an existing event only if its cosine similarity to the event's
     REPRESENTATIVE article (not to any member) is >= EVENT_SIMILARITY_THRESHOLD and the
     representative is within EVENT_WINDOW_HOURS. Comparing with one fixed article prevents chains
@@ -38,7 +39,10 @@ class EventAction:
 
 def assign_event(session: Session, *, article_id: uuid.UUID, brand_id: uuid.UUID, effective_at: datetime,
                  vector: str, model_name: str, model_revision: str, window_hours: float,
-                 threshold: float) -> EventAction | None:
+                 threshold: float, allow_single: bool = False) -> EventAction | None:
+    """allow_single (Phase 15B, app.signals): the article carries a classified signal for which this brand is the
+    responsible party, so it may establish an event on its own (origin single_source) when nothing similar exists.
+    Joining / pairing rules are unchanged; eligibility is decided separately (app.signals.eligibility)."""
     existing = session.execute(
         text("SELECT event_id FROM event_articles WHERE brand_id = :b AND article_id = :a"),
         {"b": brand_id, "a": article_id},
@@ -75,7 +79,7 @@ def assign_event(session: Session, *, article_id: uuid.UUID, brand_id: uuid.UUID
         session.execute(
             text("""
                 UPDATE events SET first_seen_at = LEAST(first_seen_at, :t), last_seen_at = GREATEST(last_seen_at, :t),
-                                  updated_at = now()
+                                  needs_evaluation = true, updated_at = now()
                 WHERE id = :e
             """),
             {"t": effective_at, "e": event_id},
@@ -101,7 +105,21 @@ def assign_event(session: Session, *, article_id: uuid.UUID, brand_id: uuid.UUID
         params,
     ).first()
     if partner is None:
-        return None
+        if not allow_single:
+            return None
+        rep = session.execute(text("SELECT title, summary FROM articles WHERE id = :id"), {"id": article_id}).one()
+        event_id = uuid.uuid4()
+        session.execute(
+            text("""
+                INSERT INTO events (id, brand_id, name, description, status, origin, representative_article_id,
+                                    embedding_model, embedding_model_revision, first_seen_at, last_seen_at)
+                VALUES (:id, :b, :name, :description, 'candidate', 'single_source', :rep, :model, :revision, :t, :t)
+            """),
+            {"id": event_id, "b": brand_id, "name": rep.title, "description": rep.summary, "rep": article_id,
+             "model": model_name, "revision": model_revision, "t": effective_at},
+        )
+        _add_member(session, event_id, article_id, brand_id, True, 1.0)
+        return EventAction("created", event_id, brand_id, None)
     partner_id, similarity, partner_at, _, _ = partner
     similarity = clamp_similarity(similarity)
     # Representative: the earlier report (ties: smaller id), so the name reflects the first article.

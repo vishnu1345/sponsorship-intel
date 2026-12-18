@@ -56,8 +56,8 @@ def creator(categories=("beauty",), keywords=(), niches=frozenset(), audience=50
 # --------------------------------------------------------------------------------------- config
 def test_config_fingerprint_is_pinned():
     """Changing any weight, threshold or map must be a deliberate new scoring version."""
-    assert CFG.version == "m9.1"
-    assert CFG.fingerprint() == "4d00e44c3dac6d99"
+    assert CFG.version == "m15.1"
+    assert CFG.fingerprint() == "f6cfebd233e584b9"
 
 
 def test_config_weights_validated():

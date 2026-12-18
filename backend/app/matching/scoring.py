@@ -60,6 +60,14 @@ class EventFacts:
     unresolved: bool
     min_audience_size: int | None
     evidence: tuple[EvidenceItem, ...]
+    # Phase 15B (automatic pipeline). Evidence confidence describes the evidence and is never part of a score.
+    observed_fact: str | None = None             # verbatim excerpt of a supporting article
+    explicit_open_call: bool = False             # that excerpt explicitly invites creators (observed, not confirmed)
+    evidence_confidence: str | None = None       # high | medium | low
+    review_source: str | None = None             # manual | auto_policy | discovery_candidate
+    brand_provisional: bool = False              # auto-registered brand identity (Phase 15A)
+    inferred_industries: frozenset[str] = frozenset()      # industry keys inferred automatically, not curated
+    inferred_niche_ids: frozenset[uuid.UUID] = frozenset()  # niches inferred automatically, not curated
 
 
 @dataclass(frozen=True)
@@ -242,14 +250,17 @@ def compatibility_score(creator: CreatorFacts, ev: EventFacts, sims: Similaritie
 
     # 1. category -> industry (centralized map; exact relation, independent of embeddings)
     if ev.brand_industries:
-        best = (0.0, None, None)
+        best = (0.0, None, None, 0.0)
         for cat in sorted(creator.categories):
             for ind in sorted(ev.brand_industries):
                 w = cfg.category_industry_map.get(cat, {}).get(ind, 0.0)
-                if w > best[0]:
-                    best = (w, cat, ind)
-        features["category"] = {"available": True, "value": _r(best[0] * 100), "mapping_weight": best[0],
-                                "creator_category": best[1], "brand_industry": best[2]}
+                # an automatically inferred industry counts less than a curated one (it may be wrong)
+                eff = w * (c.inferred_industry_factor if ind in ev.inferred_industries else 1.0)
+                if eff > best[0]:
+                    best = (eff, cat, ind, w)
+        features["category"] = {"available": True, "value": _r(best[0] * 100), "mapping_weight": best[3],
+                                "creator_category": best[1], "brand_industry": best[2],
+                                "industry_inferred": best[2] in ev.inferred_industries}
     else:
         features["category"] = {"available": False, "reason": "the brand has no industry classification"}
 
@@ -273,7 +284,11 @@ def compatibility_score(creator: CreatorFacts, ev: EventFacts, sims: Similaritie
         exact = sorted(creator.niche_ids & ev.brand_niche_ids, key=str)
         related = sorted({b for b in ev.brand_niche_ids for n in creator.niche_ids
                           if n in taxonomy.ancestors.get(b, ()) or b in taxonomy.ancestors.get(n, ())} - set(exact), key=str)
-        subs["niche"] = c.niche_exact if exact else (c.niche_hierarchical if related else 0.0)
+        curated_exact = [n for n in exact if n not in ev.inferred_niche_ids]
+        # an inferred niche (Phase 15A) is worth at most a hierarchical match
+        subs["niche"] = c.niche_exact if curated_exact else (c.niche_hierarchical if exact or related else 0.0)
+        if exact and not curated_exact:
+            detail["niche_inferred"] = True
         detail["exact_niches"] = [taxonomy.names.get(n, str(n)) for n in exact]
         detail["related_niches"] = [taxonomy.names.get(n, str(n)) for n in related]
     if creator.keywords:
@@ -399,11 +414,18 @@ def explain(creator: CreatorFacts, ev: EventFacts, intent: IntentResult, compat:
     where = f" ({first.source_name or first.publisher}{', ' + first.published_at.date().isoformat() if first.published_at else ''})" \
         if first else ""
     out.append({"kind": "observed_fact", "text": f"{ev.brand_name} {phrase}: “{ev.title}”{where}."})
+    if ev.observed_fact and ev.observed_fact.strip() != ev.title.strip():
+        out.append({"kind": "observed_fact", "text": f"The source says: “{ev.observed_fact[:400]}”"})
     for fact in ev.reviewed_facts[:2]:
         out.append({"kind": "observed_fact", "text": f"Reviewed observation: {fact}"})
     if intent.collaboration_confirmed:
         out.append({"kind": "observed_fact",
                     "text": "A reviewer confirmed from the evidence that the brand is explicitly seeking creator collaboration."})
+    elif ev.explicit_open_call:
+        out.append({"kind": "observed_fact",
+                    "text": "The quoted source explicitly invites creators to apply or take part."})
+        out.append({"kind": "caveat", "text": "The open call was detected automatically from the source text and has "
+                    "not been confirmed by a reviewer; check the source before applying."})
     else:
         out.append({"kind": "caveat", "text": f"No evidence that {ev.brand_name} is seeking creator sponsorships: this "
                     f"is a {signal.replace('_', ' ')} signal, not confirmed sponsorship intent."})
@@ -442,6 +464,15 @@ def explain(creator: CreatorFacts, ev: EventFacts, intent: IntentResult, compat:
         out.append({"kind": "caveat", "text": "Reported by a single publisher."})
     if ev.unresolved:
         out.append({"kind": "caveat", "text": "A reviewer noted unresolved or contradictory information."})
+    if ev.review_source == "auto_policy":
+        out.append({"kind": "caveat", "text": f"Selected automatically from the evidence (evidence confidence: "
+                    f"{ev.evidence_confidence or 'unknown'}); not reviewed by a person."})
+    if ev.brand_provisional:
+        out.append({"kind": "caveat", "text": f"{ev.brand_name} was identified automatically from news coverage; "
+                    "its official website and details are not verified."})
+    if f["category"].get("industry_inferred"):
+        out.append({"kind": "caveat", "text": "The brand's industry was inferred automatically and may be wrong; it "
+                    "counts less in this match."})
     if compat.missing:
         out.append({"kind": "caveat", "text": f"Not scored (information unavailable): {', '.join(compat.missing)}."})
     return out

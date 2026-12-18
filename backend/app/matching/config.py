@@ -14,7 +14,7 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass, field
 
-SCORING_VERSION = "m9.1"
+SCORING_VERSION = "m15.1"  # m15.1: inferred industries/niches weigh less (Phase 15B)
 
 # ---------------------------------------------------------------------------------------------- signals
 # Base intent per signal type (0-100): strength of the OBSERVABLE marketing / creator-collaboration signal.
@@ -137,6 +137,7 @@ class CompatibilityConfig:
     niche_exact: float = 1.0          # creator-selected niche == brand niche
     niche_hierarchical: float = 0.6   # one is an ancestor of the other in the taxonomy
     keyword_saturation: int = 3       # matching this many distinct creator keywords gives the full keyword score
+    inferred_industry_factor: float = 0.6  # Phase 15B: automatically inferred industry -> mapping weight x this
 
 
 @dataclass(frozen=True)
@@ -203,6 +204,8 @@ def validate(cfg: ScoringConfig) -> None:
             raise ValueError(f"{name} weights must be nonnegative and sum to 1 (got {weights})")
     if not 0 <= c.event_similarity_share <= 1:
         raise ValueError("event_similarity_share must be in [0, 1]")
+    if not 0 <= c.inferred_industry_factor <= 1:
+        raise ValueError("inferred_industry_factor must be in [0, 1]")
     if not -1 <= c.cosine_low < c.cosine_high <= 1:
         raise ValueError("cosine_low < cosine_high, both in [-1, 1]")
     for key, w in cfg.signal_intent_weights.items():

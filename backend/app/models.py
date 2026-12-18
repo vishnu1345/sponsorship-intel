@@ -449,8 +449,13 @@ BRAND_LINK_METHODS = ("exact_name", "alias")
 # candidate: Phase 6 grouping, unreviewed. accepted / rejected: human review (Phase 9). Only accepted events
 # can become creator-facing leads; expiry is computed (expires_at / freshness), never a stored status.
 EVENT_STATUSES = ("candidate", "accepted", "rejected")
-EVENT_ORIGINS = ("article_grouping", "discovery_candidate")
-EVENT_DATE_SOURCES = ("reviewer", "discovery_evidence")
+# Phase 15B: single_source = one article with a strong classified signal established the event (app.signals).
+EVENT_ORIGINS = ("article_grouping", "discovery_candidate", "single_source")
+EVENT_DATE_SOURCES = ("reviewer", "discovery_evidence", "article_evidence")
+# Phase 15B: who set the current status. manual = a reviewer (sticky: automation never changes it);
+# auto_policy = the versioned eligibility policy (re-evaluated when evidence changes).
+EVENT_REVIEW_SOURCES = ("manual", "auto_policy", "discovery_candidate")
+EVIDENCE_CONFIDENCES = ("high", "medium", "low")
 
 
 class ArticleEmbedding(Base):
@@ -616,6 +621,14 @@ class Event(TimestampMixin, Base):
         CheckConstraint("event_date_source IS NULL OR " + _in_list("event_date_source", EVENT_DATE_SOURCES),
                         name="ck_events_date_source_values"),
         CheckConstraint("min_audience_size IS NULL OR min_audience_size >= 0", name="ck_events_min_audience"),
+        CheckConstraint("review_source IS NULL OR " + _in_list("review_source", EVENT_REVIEW_SOURCES),
+                        name="ck_events_review_source"),
+        CheckConstraint("evidence_confidence IS NULL OR " + _in_list("evidence_confidence", EVIDENCE_CONFIDENCES),
+                        name="ck_events_evidence_confidence"),
+        CheckConstraint("origin <> 'single_source' OR (representative_article_id IS NOT NULL "
+                        "AND embedding_model IS NOT NULL AND embedding_model_revision IS NOT NULL)",
+                        name="ck_events_single_source_fields"),
+        Index("ix_events_needs_evaluation", "id", postgresql_where=text("needs_evaluation")),
         UniqueConstraint("id", "brand_id", name="uq_events_id_brand"),  # composite FK target
         Index("ix_events_brand_first_seen", "brand_id", "first_seen_at"),
         Index("ix_events_status", "status"),
@@ -647,6 +660,19 @@ class Event(TimestampMixin, Base):
     min_audience_size: Mapped[int | None] = mapped_column(Integer)  # explicit brand requirement in the evidence
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     review_notes: Mapped[str | None] = mapped_column(Text)
+    # Phase 15B: automatic classification and eligibility (app.signals). observed_fact is a VERBATIM excerpt of a
+    # supporting article; explicit_open_call means that excerpt is an explicit public call for creators (observed,
+    # NOT reviewer-confirmed: creator_collaboration_confirmed stays reviewer-only).
+    review_source: Mapped[str | None] = mapped_column(Text)
+    evidence_confidence: Mapped[str | None] = mapped_column(Text)
+    decision_reasons: Mapped[list | None] = mapped_column(JSONB)
+    policy_version: Mapped[str | None] = mapped_column(Text)
+    observed_fact: Mapped[str | None] = mapped_column(Text)
+    brand_role: Mapped[str | None] = mapped_column(Text)
+    classification_method: Mapped[str | None] = mapped_column(Text)
+    explicit_open_call: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    needs_evaluation: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    evaluated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class EventArticle(Base):
@@ -1599,7 +1625,7 @@ class Pitch(TimestampMixin, Base):
 # =============================================================================================
 # Phase 14: administrator audit log and PostgreSQL-backed admin jobs (shared platform data; no tenant ownership).
 # =============================================================================================
-ADMIN_JOB_KINDS = ("crawl", "rescore", "brand_discovery")
+ADMIN_JOB_KINDS = ("crawl", "rescore", "brand_discovery", "event_signals")
 ADMIN_JOB_STATUSES = ("queued", "running", "succeeded", "failed")
 
 
@@ -1797,3 +1823,82 @@ class PipelineState(Base):
     key: Mapped[str] = mapped_column(Text, primary_key=True)
     value: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+# =============================================================================================
+# Phase 15B: sponsorship signal classification per (article, linked brand) and event eligibility decisions.
+# Shared platform data (no user_id). Quotes are verbatim excerpts of stored article fields (untrusted text).
+# =============================================================================================
+
+SIGNAL_STRENGTHS = ("strong", "moderate", "weak", "none")
+BRAND_ROLES = ("primary", "co_primary", "partner", "parent", "agency", "publisher", "venue", "incidental")
+SIGNAL_METHODS = ("rule", "llm")
+
+
+class ArticleSignal(Base):
+    """Classification of one linked (article, brand) pair: what commercial activity the article reports, which
+    role the brand plays in it, and the verbatim excerpt that supports it."""
+
+    __tablename__ = "article_signals"
+    __table_args__ = (
+        UniqueConstraint("article_id", "brand_id", name="uq_article_signals_article_brand"),
+        CheckConstraint(_in_list("strength", SIGNAL_STRENGTHS), name="ck_article_signals_strength"),
+        CheckConstraint(_in_list("brand_role", BRAND_ROLES), name="ck_article_signals_role"),
+        CheckConstraint(_in_list("method", SIGNAL_METHODS), name="ck_article_signals_method"),
+        CheckConstraint("signal_type IS NULL OR signal_type ~ '^[a-z][a-z0-9_]{1,49}$'",
+                        name="ck_article_signals_signal_format"),
+        CheckConstraint("signal_type IS NULL OR (quote IS NOT NULL AND quote_field IS NOT NULL)",
+                        name="ck_article_signals_quote_required"),
+        CheckConstraint("quote_field IS NULL OR quote_field IN ('title', 'summary')", name="ck_article_signals_field"),
+        Index("ix_article_signals_brand", "brand_id"),
+        Index("ix_article_signals_needs", "id", postgresql_where=text("needs_classification")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    article_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("articles.id", ondelete="CASCADE", name="fk_article_signals_article"),
+        nullable=False)
+    brand_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("brands.id", ondelete="CASCADE", name="fk_article_signals_brand"),
+        nullable=False)
+    signal_type: Mapped[str | None] = mapped_column(Text)
+    signal_subtype: Mapped[str | None] = mapped_column(Text)
+    strength: Mapped[str] = mapped_column(Text, nullable=False, server_default="none")
+    brand_role: Mapped[str] = mapped_column(Text, nullable=False, server_default="incidental")
+    method: Mapped[str] = mapped_column(Text, nullable=False, server_default="rule")
+    explicit_open_call: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    quote: Mapped[str | None] = mapped_column(Text)
+    quote_field: Mapped[str | None] = mapped_column(Text)
+    quote_start: Mapped[int | None] = mapped_column(Integer)
+    event_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reasons: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    features: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    policy_version: Mapped[str | None] = mapped_column(Text)
+    input_hash: Mapped[str | None] = mapped_column(Text)
+    needs_classification: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    classified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class EventDecision(Base):
+    """Append-only history of event status decisions (pipeline policy or reviewer)."""
+
+    __tablename__ = "event_decisions"
+    __table_args__ = (Index("ix_event_decisions_event", "event_id", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("events.id", ondelete="CASCADE", name="fk_event_decisions_event"),
+        nullable=False)
+    previous_status: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    signal_type: Mapped[str | None] = mapped_column(Text)
+    evidence_confidence: Mapped[str | None] = mapped_column(Text)
+    reasons: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    policy_version: Mapped[str | None] = mapped_column(Text)
+    actor: Mapped[str] = mapped_column(Text, nullable=False, server_default="pipeline")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
