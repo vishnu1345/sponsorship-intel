@@ -30,8 +30,9 @@ from dataclasses import dataclass, field
 import pycountry
 
 from app.normalization import normalize_name
+from app.processing.entities import COMMERCIAL_POSSESSIVE
 
-RULESET_VERSION = "rules-1"
+RULESET_VERSION = "rules-2"  # 15E: possessive commercial cue
 
 # ------------------------------------------------------------------------------------------------ vocabularies
 GENERIC_TERMS = {
@@ -283,6 +284,9 @@ def mention_signals(m: MentionEvidence) -> MentionSignals:
     if _MARKETING_OBJECT_BEFORE.search(left):
         sig.marketing = True
         sig.kinds.append("marketing_object")
+    if COMMERCIAL_POSSESSIVE.match(right) and not _PERSON_BEFORE.search(left):  # "X’s latest sale campaign"
+        sig.marketing = True
+        sig.kinds.append("possessive_commercial")
     if _WEAK_COMMERCIAL.search(m.text):
         sig.weak = True
     if _PERSON_AFTER.match(right) or (_PERSON_BEFORE.search(left) and re.match(r"^\s+as\b", right, re.IGNORECASE)):

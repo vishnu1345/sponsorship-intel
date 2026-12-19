@@ -24,6 +24,7 @@ calibrated probabilities.
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections import defaultdict
 from collections.abc import Iterable
@@ -40,6 +41,14 @@ from app.models import Brand, BrandAlias
 from app.normalization import normalize_name
 
 NER_LABELS = {"ORG": "organization", "PRODUCT": "product"}
+# Phase 15E: the small NER model often labels brand names as people or places ("Lifestyle’s latest sale campaign"
+# -> PERSON). Such a span is kept as an organization mention only when a possessive commercial phrase follows it;
+# the brand-discovery policy (15A) still decides whether it is a brand (persons, generic words, publishers...).
+MISLABELLED = {"PERSON", "NORP", "FAC", "WORK_OF_ART"}  # not places: "Mumbai’s new stores" is about a city
+COMMERCIAL_POSSESSIVE = re.compile(
+    r"^(?:'s|’s)\s+(?:[\w-]+\s+){0,3}?(?:campaigns?|ad campaigns?|ads?|ad films?|tvcs?|commercials?|collections?|"
+    r"sale|sales event|stores?|outlets?|products?|range|tagline|mascot|"  # no "ambassador": X’s ambassador may be X
+    r"festive offers?|offers?|menu|app)\b", re.IGNORECASE)
 MAX_MENTION_CHARS = 200
 
 
@@ -170,6 +179,9 @@ class EntityExtractor:
             doc = self.nlp(text)
             for ent in doc.ents:
                 entity_type = NER_LABELS.get(ent.label_)
+                if entity_type is None and ent.label_ in MISLABELLED and \
+                        COMMERCIAL_POSSESSIVE.match(text[ent.end_char:ent.end_char + 80]):
+                    entity_type = "organization"
                 if entity_type:
                     entity = self._entity(ent, source_field, entity_type, ent.label_, "spacy_ner", lexicon)
                     if entity:
