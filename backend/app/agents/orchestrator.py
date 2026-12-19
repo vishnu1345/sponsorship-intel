@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.agents.config import AgentSettings
 from app.agents.ledger import RunLedger
-from app.agents.llm import LLMError, LLMMessage, LLMProvider, LLMRequest, ToolCall
+from app.agents.llm import LLMError, LLMMessage, LLMProvider, LLMRequest, QuotaExhausted, ToolCall
 from app.agents.search import SearchProvider
 from app.agents.signals import SIGNAL_TYPES
 from app.agents.tools import TOOLS, ToolContext, ToolFailure, ToolOutcome, tool_specs
@@ -214,6 +214,8 @@ class DiscoveryAgent:
                     continue
                 self._error = exc.message
                 logger.error(kv("agent.llm.failed", run_id=self.run_id, reason=exc.message))
+                if isinstance(exc, QuotaExhausted):  # Phase 15E: daily limit; deferred, no paid fallback
+                    return "failed", "quota_exhausted", None
                 return "failed", "model_error", None
             logger.info(kv("agent.llm.call", run_id=self.run_id, turn=c.iterations,
                            ms=int((self.monotonic() - call_started) * 1000), prompt_est=estimate,

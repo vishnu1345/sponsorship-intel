@@ -89,7 +89,11 @@ def run(settings: ProcessingSettings, *, once: bool, stop: threading.Event, max_
                          ollama=any(getattr(x, attr, "off") == "ollama" for x, attr in (
                              (signal_settings, "signals_llm_provider"),
                              (discovery_settings, "brand_enrichment_llm_provider"))),
-                         search=getattr(discovery_settings, "search_provider", "disabled") != "disabled")
+                         search=getattr(discovery_settings, "search_provider", "disabled") != "disabled",
+                         gemini_purposes=tuple(purpose for x, attr, purpose in (
+                             (signal_settings, "signals_llm_provider", "signals"),
+                             (discovery_settings, "brand_enrichment_llm_provider", "enrichment"))
+                             if getattr(x, attr, "off") == "gemini"))
 
         def build(version: EmbeddingVersionInfo | None) -> ArticleProcessor | None:
             if version is None:

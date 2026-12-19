@@ -30,7 +30,8 @@ class BrandDiscoverySettings(BaseSettings):
     brand_discovery_retry_backoff_seconds: int = Field(default=300, ge=0, le=86_400)  # x 2^(attempts-1)
 
     # Enrichment: deterministic rules first; local LLM only for unresolved industry, bounded per cycle.
-    brand_enrichment_llm_provider: str = Field(default="off", pattern=r"^(off|ollama)$")
+    # off | ollama (local) | gemini (hosted free tier; brand name + public news excerpts only; metered)
+    brand_enrichment_llm_provider: str = Field(default="off", pattern=r"^(off|ollama|gemini)$")
     brand_enrichment_llm_max_calls: int = Field(default=3, ge=0, le=100)
     brand_enrichment_llm_timeout_seconds: float = Field(default=90, gt=0, le=900)
     brand_enrichment_max_attempts: int = Field(default=3, ge=1, le=20)

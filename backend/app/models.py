@@ -6,12 +6,14 @@ Shared platform data (brands, public signals, public embeddings) will not.
 """
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Column,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -1248,6 +1250,36 @@ class LeadFeedback(Base):
     source: Mapped[str] = mapped_column(Text, nullable=False, server_default="creator_reported")
     # The recommendation AS THE CREATOR SAW IT: score, tier, scoring version, breakdown, lead status, CRM stage.
     score_snapshot: Mapped[dict | None] = mapped_column(JSONB)
+
+
+LLM_USAGE_PURPOSES = ("research_agent", "signals", "enrichment")
+
+
+class LLMUsage(Base):
+    """Phase 15E: hosted-LLM metering per quota day (midnight PT), provider, model and purpose. Holds counts only:
+    no prompts, outputs or identifiers. Daily limits are enforced from these rows (app.agents.llm.usage)."""
+    __tablename__ = "llm_usage"
+    __table_args__ = (
+        PrimaryKeyConstraint("day", "provider", "model", "purpose"),
+        CheckConstraint(_in_list("purpose", LLM_USAGE_PURPOSES), name="ck_llm_usage_purpose"),
+        CheckConstraint("requests >= 0 AND input_tokens >= 0 AND output_tokens >= 0 AND failures >= 0 "
+                        "AND rate_limited >= 0 AND quota_refusals >= 0 AND timed_calls >= 0",
+                        name="ck_llm_usage_non_negative"),
+    )
+    day: Mapped[date] = mapped_column(Date)
+    provider: Mapped[str] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(Text)
+    purpose: Mapped[str] = mapped_column(Text)
+    requests: Mapped[int] = mapped_column(Integer, server_default="0")
+    input_tokens: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    output_tokens: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    failures: Mapped[int] = mapped_column(Integer, server_default="0")
+    rate_limited: Mapped[int] = mapped_column(Integer, server_default="0")
+    quota_refusals: Mapped[int] = mapped_column(Integer, server_default="0")
+    latency_ms_total: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    latency_ms_max: Mapped[int] = mapped_column(Integer, server_default="0")
+    timed_calls: Mapped[int] = mapped_column(Integer, server_default="0")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 CREATOR_MATCH_REQUEST_STATUSES = ("pending", "running", "done", "failed")

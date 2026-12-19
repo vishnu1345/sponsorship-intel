@@ -227,6 +227,10 @@ class SignalService:
                     attempts = int((prev.get("llm") or {}).get("attempts", 0)) + 1
                     c.features["llm"]["attempts"] = attempts
                     retry_llm = retry_llm or attempts < self.settings.signals_llm_max_attempts
+                elif state.get("error") == "quota_exhausted":  # Phase 15E: retried after the backoff, attempts kept
+                    prev = next(r for r in rows if r.brand_id == bid).features or {}
+                    c.features["llm"]["attempts"] = int((prev.get("llm") or {}).get("attempts", 0))
+                    retry_llm = True
                 elif state.get("signal_type"):
                     c.signal_type, c.subtype, c.method = state["signal_type"], "llm", "llm"
                     c.brand_role = "primary" if state["brand_role"] == "primary" else state["brand_role"]
@@ -294,16 +298,25 @@ class SignalService:
             return {**cached, "cached": True}
         if report.llm_calls >= self.settings.signals_llm_max_calls:
             return {"status": "deferred", "error": "budget_exhausted"}
-        from app.agents.llm import LLMError
+        from app.agents.llm import LLMError, OutboundRefused, QuotaExhausted
+        from app.agents.llm.factory import gate_name
         from app.providers import gate, is_provider_failure
 
-        g = gate("ollama")
+        g = gate(gate_name(provider))
         if not g.allow():  # Phase 15D: provider down/cooling down: defer without a call (no attempt is used)
             return {"status": "deferred", "error": "provider_unavailable"}
         report.llm_calls += 1
         try:
             result = signal_llm.classify_with_llm(provider, forms.name, forms.forms, title, summary,
                                                   self.settings.signals_llm_timeout_seconds)
+        except QuotaExhausted as exc:  # Phase 15E: daily limit: defer, no attempt used
+            if "429" in exc.message:  # the provider's own quota: stop calling it (gate), not just this cycle
+                g.failure(exc.message)
+            else:
+                report.llm_calls -= 1  # local limit: nothing was sent
+            return {"status": "deferred", "error": "quota_exhausted"}
+        except OutboundRefused:
+            return {"status": "error", "error": "outbound_refused"}
         except LLMError as exc:
             report.llm_failures += 1
             if is_provider_failure(exc):
@@ -319,6 +332,14 @@ class SignalService:
         return result
 
     def _llm_provider(self):
+        if self.llm is None and self.settings.signals_llm_provider == "gemini":
+            from app.agents.llm import LLMError
+            from app.agents.llm.factory import build_gemini
+
+            try:
+                self.llm = build_gemini("signals", sessions=self.sessions)
+            except LLMError:  # no key / model configured: rules only, never a failing call
+                self.llm = False
         if self.llm is None and self.settings.signals_llm_provider == "ollama":
             from app.agents.llm.ollama import OllamaProvider
 

@@ -45,7 +45,8 @@ class ResearchSettings(BaseSettings):
     research_user_agent: str = Field(default=DEFAULT_USER_AGENT, min_length=8, max_length=256)
 
     # Optional local-LLM agent (the existing bounded DiscoveryAgent runtime); off by default
-    research_agent_provider: str = Field(default="off", pattern=r"^(off|ollama)$")
+    # off | ollama (local) | gemini (hosted free tier: public research briefs, news and web pages only; metered)
+    research_agent_provider: str = Field(default="off", pattern=r"^(off|ollama|gemini)$")
 
     # Search (same provider as brand discovery; disabled = workflows that need search are skipped)
     search_provider: str = Field(default="disabled", pattern=r"^(disabled|searxng)$")

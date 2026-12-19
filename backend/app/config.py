@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     notifications_rate_limit_max: int = Field(default=120, ge=0)  # per user per window (Phase 11); 0 disables
     notifications_rate_limit_window_seconds: int = Field(default=60, gt=0)
     # --- Pitch drafting (Phase 12): local inference only (Ollama); `disabled` always uses the template ---------------
+    # Private creator data: local model or templates only. Hosted providers (gemini) are deliberately not allowed.
     pitch_llm_provider: Literal["ollama", "disabled"] = "ollama"
     ollama_base_url: str = Field(default="http://ollama:11434", max_length=200)
     ollama_model: str = Field(default="qwen3:1.7b", min_length=1, max_length=100)

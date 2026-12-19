@@ -15,6 +15,17 @@ class LLMError(Exception):
         self.transient = transient
 
 
+class QuotaExhausted(LLMError):
+    """A local daily limit (or the provider's quota) is used up: defer the work, do not retry now."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, transient=False)
+
+
+class OutboundRefused(LLMError):
+    """The outbound privacy check refused to send this request (never a provider failure)."""
+
+
 @dataclass(frozen=True)
 class ToolSpec:
     name: str
@@ -27,6 +38,9 @@ class ToolCall:
     name: str
     arguments: Any  # raw, UNVALIDATED (dict expected); validated by the tool registry
     call_id: str | None = None
+    # Opaque provider metadata that must be sent back unchanged with this call (e.g. Gemini thoughtSignature).
+    # Never interpreted, logged or stored.
+    provider_data: dict | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)

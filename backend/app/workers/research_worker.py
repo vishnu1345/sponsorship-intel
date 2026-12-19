@@ -46,8 +46,9 @@ def build_search(settings: ResearchSettings, sessions):
 
 
 def build_agent_builder(settings: ResearchSettings, search):
-    """Optional: the existing bounded DiscoveryAgent on the local Ollama model (RESEARCH_AGENT_PROVIDER=ollama)."""
-    if settings.research_agent_provider != "ollama" or search is None:
+    """Optional: the existing bounded DiscoveryAgent on the local Ollama model or the hosted Gemini free tier
+    (RESEARCH_AGENT_PROVIDER=ollama|gemini; hosted runs use public-only tools and the metered provider)."""
+    if settings.research_agent_provider not in ("ollama", "gemini") or search is None:
         return None
     from app.agents.config import AgentSettings
     from app.agents.discovery_agent import build_query_embedder
@@ -55,18 +56,29 @@ def build_agent_builder(settings: ResearchSettings, search):
     from app.agents.orchestrator import DiscoveryAgent
     from app.embeddings.versions import get_active
 
-    agent_settings = AgentSettings()  # type: ignore[call-arg]
+    hosted = settings.research_agent_provider == "gemini"
+    agent_settings = AgentSettings(llm_provider=settings.research_agent_provider,  # type: ignore[call-arg]
+                                   agent_public_only=hosted)
     engine = create_engine(normalize_database_url(settings.database_url), pool_pre_ping=True, hide_parameters=True,
                            pool_size=1, max_overflow=1)
     sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    from app.agents.llm import LLMError
+
+    try:  # one provider per worker: pacing and metering span all runs
+        provider = build_provider(agent_settings, sessions=sessions, purpose="research_agent")
+    except LLMError as exc:
+        logger.warning(kv("research.agent.unavailable", provider=settings.research_agent_provider,
+                          reason=exc.message))
+        return None
 
     def build(brief: str):
         with sessions() as s:
             active = get_active(s)
-        return DiscoveryAgent(sessions, agent_settings, build_provider(agent_settings), search,
+        return DiscoveryAgent(sessions, agent_settings, provider, search,
                               embedding_model=active.model_name if active else "none",
                               embedding_revision=active.model_revision if active else "none",
                               query_embedder=build_query_embedder(agent_settings), task_brief=brief)
+    build.provider = provider  # the research service checks its gate and remaining quota before each run
     return build
 
 
@@ -88,6 +100,7 @@ def run(settings: ResearchSettings, *, once: bool, force_plan: bool, stop: threa
         from app.providers import register_startup
 
         register_startup(sessions, "research-worker", ollama=settings.research_agent_provider == "ollama",
+                         gemini_purposes=("research_agent",) if settings.research_agent_provider == "gemini" else (),
                          search=settings.search_provider != "disabled")
         fetcher, robots = build_web(settings)
         search = build_search(settings, sessions)

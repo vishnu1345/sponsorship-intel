@@ -17,7 +17,10 @@ class AgentSettings(BaseSettings):
     database_url: str
 
     # Providers
-    llm_provider: str = Field(default="ollama", pattern=r"^(ollama|mock)$")
+    llm_provider: str = Field(default="ollama", pattern=r"^(ollama|gemini|mock)$")
+    # Phase 15E: set for hosted providers. Tools then expose only public data and generic labels to the model
+    # (e.g. creator demand as category labels without counts).
+    agent_public_only: bool = False
     ollama_base_url: str = Field(default="http://ollama:11434", max_length=200)
     ollama_model: str = Field(default="qwen3:1.7b", min_length=1, max_length=100)
     ollama_num_ctx: int = Field(default=8192, ge=2048, le=131072)

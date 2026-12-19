@@ -15,7 +15,7 @@ def reset_database(engine: Engine) -> None:
             "creator_brand_relationships, crm_status_history, creator_brand_notes, notification_preferences, digests, "
             "digest_items, notification_deliveries, notification_outbox, notifications, pitches, admin_audit_log, admin_jobs, "
             "article_signals, event_decisions, article_contents, research_tasks, brand_merges, creator_match_requests, brand_candidates, brand_candidate_mentions, brand_discovery_decisions, brand_enrichments, inference_cache, "
-            "pipeline_state "
+            "pipeline_state, llm_usage "
             "RESTART IDENTITY CASCADE"
         ))
         # brand_taxonomy_terms is migration-managed reference data: never truncated.

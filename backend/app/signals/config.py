@@ -60,7 +60,8 @@ class SignalSettings(BaseSettings):
     signals_reevaluate_hours: float = Field(default=12, gt=0, le=24 * 30)  # re-check accepted auto events (age)
 
     # Local LLM only for uncertain pairs (title mentions the brand with commercial words but no rule matched).
-    signals_llm_provider: str = Field(default="off", pattern=r"^(off|ollama)$")
+    # off | ollama (local) | gemini (hosted free tier; public article text only; metered, see agents.llm.factory)
+    signals_llm_provider: str = Field(default="off", pattern=r"^(off|ollama|gemini)$")
     signals_llm_max_calls: int = Field(default=3, ge=0, le=100)
     signals_llm_timeout_seconds: float = Field(default=90, gt=0, le=900)
     signals_llm_max_attempts: int = Field(default=2, ge=1, le=10)
@@ -77,9 +78,17 @@ class SignalSettings(BaseSettings):
                                  max_evidence_age_days=self.signals_max_evidence_age_days)
 
     @property
+    def llm_model(self) -> str:
+        if self.signals_llm_provider == "gemini":
+            from app.agents.llm.factory import get_gemini_settings
+
+            return get_gemini_settings().model_for("signals")
+        return self.ollama_model
+
+    @property
     def classification_version(self) -> str:
         payload = json.dumps({"ruleset": RULESET, "llm": self.signals_llm_provider,
-                              "model": self.ollama_model if self.signals_llm_provider != "off" else None},
+                              "model": self.llm_model if self.signals_llm_provider != "off" else None},
                              sort_keys=True)
         return f"sc1-{hashlib.sha256(payload.encode()).hexdigest()[:10]}"
 

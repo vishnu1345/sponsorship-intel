@@ -402,6 +402,8 @@ class BrandDiscoveryService:
         llm_state = features.get("llm_industry")
         if industry is None and llm_state is None:
             llm_state = self._llm_industry(row.display_name, contexts, industries, report)
+            if llm_state.get("status") == "deferred":
+                return False  # quota: retried on a later cycle, no attempt counted
             if llm_state.get("status") == "error":
                 attempts = int(features.get("enrichment_attempts", 0)) + 1
                 features["enrichment_attempts"] = attempts
@@ -515,16 +517,23 @@ class BrandDiscoveryService:
             return {**cached, "cache_key": key, "cached": True}
         if report.llm_calls >= self.settings.brand_enrichment_llm_max_calls:
             return {"status": "error", "error": "budget_exhausted"}
-        from app.agents.llm import LLMError
+        from app.agents.llm import LLMError, OutboundRefused, QuotaExhausted
+        from app.agents.llm.factory import gate_name
         from app.providers import gate, is_provider_failure
 
-        g = gate("ollama")
+        g = gate(gate_name(provider))
         if not g.allow():  # Phase 15D: provider down/cooling down: retried next cycle, no failing call
             return {"status": "error", "error": "provider_unavailable"}
         report.llm_calls += 1
         try:
             value = enrich.llm_industry(provider, name, contexts, industries,
                                         self.settings.brand_enrichment_llm_timeout_seconds)
+        except QuotaExhausted as exc:  # Phase 15E: daily limit: defer without using an enrichment attempt
+            if "429" in exc.message:
+                g.failure(exc.message)
+            return {"status": "deferred", "error": "quota_exhausted"}
+        except OutboundRefused:
+            return {"status": "error", "error": "outbound_refused"}
         except LLMError as exc:
             report.llm_failures += 1
             if is_provider_failure(exc):
@@ -540,6 +549,14 @@ class BrandDiscoveryService:
         return {**result, "cache_key": key}
 
     def _llm_provider(self):
+        if self.llm is None and self.settings.brand_enrichment_llm_provider == "gemini":
+            from app.agents.llm import LLMError
+            from app.agents.llm.factory import build_gemini
+
+            try:
+                self.llm = build_gemini("enrichment", sessions=self.sessions)
+            except LLMError:
+                self.llm = False
         if self.llm is None and self.settings.brand_enrichment_llm_provider == "ollama":
             from app.agents.llm.ollama import OllamaProvider
 

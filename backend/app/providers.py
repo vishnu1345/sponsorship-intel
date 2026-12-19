@@ -192,8 +192,35 @@ def provider_states(s) -> list[dict]:
     return [{**(r.value or {}), "key": r.key, "updated_at": r.updated_at.isoformat()} for r in rows]
 
 
+def probe_gemini(purposes) -> dict:
+    """Phase 15E: confirms the key and each purpose's model (GET models/{model}; no generation, no quota use)."""
+    from app.agents.llm import LLMError
+    from app.agents.llm.factory import get_gemini_settings
+    from app.agents.llm.gemini import GeminiProvider
+
+    st = get_gemini_settings()
+    if not st.configured:
+        return {"status": "no_api_key"}
+    models = sorted({st.model_for(p) for p in purposes})
+    if not all(models):
+        return {"status": "no_model"}
+    results = {}
+    for model in models:
+        try:
+            provider = GeminiProvider(st.gemini_api_key.get_secret_value(), model, base_url=st.gemini_base_url)
+        except LLMError:
+            return {"status": "misconfigured"}
+        try:
+            results[model] = provider.probe()["status"]
+        finally:
+            provider.close()
+    status = "ok" if all(v == "ok" for v in results.values()) else next(v for v in results.values() if v != "ok")
+    return {"status": status, "models": results}
+
+
 def register_startup(sessions, component: str, *, ollama: bool = False, search: bool = False,
-                     embeddings_url: str | None = None, email_provider: str | None = None) -> None:
+                     embeddings_url: str | None = None, email_provider: str | None = None,
+                     gemini_purposes: tuple[str, ...] = ()) -> None:
     """One call per worker at start-up: which optional providers this component uses, and whether they answer.
     Never raises (visibility must not stop a worker)."""
     import os
@@ -203,6 +230,9 @@ def register_startup(sessions, component: str, *, ollama: bool = False, search: 
         base = os.environ.get("OLLAMA_BASE_URL", "http://ollama:11434")
         model = os.environ.get("OLLAMA_MODEL", "qwen3:1.7b")
         register("ollama", configured=ollama, probe=probe_ollama(base, model) if ollama else None)
+        if gemini_purposes:
+            register("gemini", configured=True, probe=probe_gemini(gemini_purposes),
+                     detail={"purposes": list(gemini_purposes)})
         searx = os.environ.get("SEARXNG_BASE_URL") or None
         register("search", configured=search, probe=probe_http_health(searx, "/healthz") if search else None,
                  detail={"provider": os.environ.get("SEARCH_PROVIDER", "disabled")})

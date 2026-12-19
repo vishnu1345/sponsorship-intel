@@ -163,4 +163,16 @@ def pipeline_health(s: Session) -> dict:
         "providers": provider_states(s),
         "matching_requests": {k: (round(float(v), 1) if isinstance(v, float) else v) for k, v in req.items()},
         "research_groups": groups, "research_served_total": fair.get("served", {}),
+        "llm_usage_today": _llm_usage(s),
     }
+
+
+def _llm_usage(s: Session) -> dict:
+    """Phase 15E: hosted-LLM metering for the current quota day (counts, tokens, latency; no content)."""
+    from app.agents.llm.factory import get_gemini_settings
+    from app.agents.llm.usage import quota_day, usage_today
+
+    st = get_gemini_settings()
+    return {"day": quota_day().isoformat(), "rows": usage_today(s),
+            "limits": {"daily_requests": st.gemini_daily_request_limit, "daily_tokens": st.gemini_daily_token_limit,
+                       "per_purpose_requests": st.limits.purpose_requests}}

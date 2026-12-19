@@ -203,6 +203,16 @@ def _article_payloads(ctx: ToolContext, s: Session, rows: list[tuple[Article, st
 
 def get_creator_demand(ctx: ToolContext, args: GetCreatorDemandIn) -> ToolOutcome:
     k = ctx.settings.agent_demand_min_count
+    if ctx.settings.agent_public_only:  # hosted model: generic taxonomy labels only, no platform statistics
+        with ctx.session_factory() as s:
+            cats = s.scalars(select(func.unnest(CreatorProfile.categories)).where(
+                CreatorProfile.onboarding_completed_at.is_not(None)).distinct()).all()
+        labels = sorted(CATEGORY_LABELS[c] for c in cats if c in CATEGORY_LABELS)
+        note = "Content categories creators on the platform work in (labels only; no counts or individuals)."
+        if not labels:
+            note += " No creator demand is registered yet: any category may be considered."
+        return ToolOutcome({"categories": [{"label": label} for label in labels], "note": note},
+                           f"{len(labels)} category labels (public-only mode)")
     with ctx.session_factory() as s:
         cat = func.unnest(CreatorProfile.categories).label("category")
         sub = select(cat).where(CreatorProfile.onboarding_completed_at.is_not(None)).subquery()

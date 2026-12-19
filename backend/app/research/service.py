@@ -168,10 +168,19 @@ class ResearchService:
 
         if brief_for(task) is None:
             return outcome, payload
-        g = gate("ollama")
+        from app.agents.llm.factory import gate_name
+
+        provider = getattr(self.agent_builder, "provider", None)
+        g = gate(gate_name(provider))
         if not g.allow():  # Phase 15D: model provider down or cooling down: no doomed agent run
             payload["agent"] = "provider_unavailable"
             return outcome, payload
+        remaining = getattr(provider, "remaining", None)
+        if remaining is not None:  # Phase 15E: hosted quota (shared daily limit) used up: defer, no run
+            left = remaining()
+            if min(left["requests"], left["tokens"], left["purpose_requests"]) <= 0:
+                payload["agent"] = "quota_exhausted"
+                return outcome, payload
         try:
             stats = run_agent_task(self.agent_builder, ctx, task)
         except AgentBusy:
@@ -179,6 +188,9 @@ class ResearchService:
             return outcome, payload
         if stats.get("agent_termination") == "model_error":
             g.failure(stats.get("agent_error") or "model_error")
+        elif stats.get("agent_termination") == "quota_exhausted":  # Phase 15E: provider 429 quota pauses the gate;
+            if "429" in (stats.get("agent_error") or ""):          # a local daily limit just defers
+                g.failure(stats["agent_error"])
         elif stats.get("agent_status"):
             g.success()
         payload["agent"] = {k: v for k, v in stats.items() if k != "article_ids"}
