@@ -5,6 +5,7 @@
     python -m app.workers.article_processor --once --max-batches 1
     python -m app.workers.article_processor --once --retry-failed      # re-queue failed articles first
     python -m app.workers.article_processor --once --reprocess-stale   # re-queue articles from another pipeline version
+    python -m app.workers.article_processor --once --reprocess-stale --since-days 14 --limit 300 --unlinked-only
 
 Independent of the RSS worker: the crawler only inserts articles (status 'pending' by default) and
 never waits for this worker. Waits for PostgreSQL + the Alembic head, then loads the model of the ACTIVE
@@ -64,7 +65,7 @@ def _active_version(sessions) -> EmbeddingVersionInfo | None:
 
 
 def run(settings: ProcessingSettings, *, once: bool, stop: threading.Event, max_batches: int | None = None,
-        retry_failed: bool = False, reprocess_stale: bool = False,
+        retry_failed: bool = False, reprocess_stale: bool = False, reprocess_scope: dict | None = None,
         model_loader=load_models, discovery_settings: BrandDiscoverySettings | None = None,
         discovery_factory=BrandDiscoveryService, signal_settings: SignalSettings | None = None,
         signal_factory=SignalService) -> int:
@@ -115,7 +116,7 @@ def run(settings: ProcessingSettings, *, once: bool, stop: threading.Event, max_
         if processor is None:
             return 1
         if retry_failed or reprocess_stale:
-            processor.requeue(stale_versions=reprocess_stale, failed=retry_failed)
+            processor.requeue(stale_versions=reprocess_stale, failed=retry_failed, **(reprocess_scope or {}))
         if not once and settings.query_embedding_port:
             server = QueryEmbeddingServer(("0.0.0.0", settings.query_embedding_port), holder,
                                           concurrency=settings.query_embedding_concurrency)
@@ -222,6 +223,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="re-queue failed articles (including those that used up their attempts)")
     parser.add_argument("--reprocess-stale", action="store_true",
                         help="re-queue completed articles processed by a different pipeline/model version")
+    parser.add_argument("--since-days", type=int, default=None, help="with --reprocess-stale: only recent articles")
+    parser.add_argument("--limit", type=int, default=None, help="with --reprocess-stale: at most N (newest first)")
+    parser.add_argument("--unlinked-only", action="store_true",
+                        help="with --reprocess-stale: only articles with no brand link yet")
     args = parser.parse_args(argv)
     if args.max_batches is not None and args.max_batches < 1:
         parser.error("--max-batches must be >= 1")
@@ -244,6 +249,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     return run(settings, once=args.once, stop=stop, max_batches=args.max_batches,
                retry_failed=args.retry_failed, reprocess_stale=args.reprocess_stale,
+               reprocess_scope={"since_days": args.since_days, "limit": args.limit,
+                                "unlinked_only": args.unlinked_only},
                discovery_settings=discovery_settings, signal_settings=signal_settings)
 
 

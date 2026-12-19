@@ -241,8 +241,11 @@ class ArticleProcessor:
                         attempt=article.attempts, max_attempts=self.settings.processing_max_attempts,
                         will_retry=not final))
 
-    def requeue(self, *, stale_versions: bool = False, failed: bool = False) -> int:
-        """Manual re-queue: completed articles from another pipeline version, and/or failed ones."""
+    def requeue(self, *, stale_versions: bool = False, failed: bool = False, since_days: int | None = None,
+                limit: int | None = None, unlinked_only: bool = False) -> int:
+        """Manual re-queue: completed articles from another pipeline version, and/or failed ones.
+        since_days / limit / unlinked_only bound a stale-version re-queue (newest first; unlinked_only = articles
+        with no brand link yet, where improved extraction can add something)."""
         count = 0
         with self.session_factory() as session, session.begin():
             if stale_versions:
@@ -250,9 +253,17 @@ class ArticleProcessor:
                     text("""
                         UPDATE articles SET processing_status = 'pending', processing_attempts = 0,
                                processing_claimed_at = NULL
-                        WHERE processing_status = 'completed' AND processing_version IS DISTINCT FROM :v
+                        WHERE id IN (
+                            SELECT a.id FROM articles a
+                            WHERE a.processing_status = 'completed' AND a.processing_version IS DISTINCT FROM :v
+                              AND (CAST(:days AS integer) IS NULL
+                                   OR COALESCE(a.published_at, a.fetched_at) >= now() - make_interval(days => :days))
+                              AND (NOT :unlinked OR NOT EXISTS (SELECT 1 FROM article_brands ab
+                                                                WHERE ab.article_id = a.id))
+                            ORDER BY COALESCE(a.published_at, a.fetched_at) DESC
+                            LIMIT :lim)
                     """),
-                    {"v": self.version},
+                    {"v": self.version, "days": since_days, "unlinked": unlinked_only, "lim": limit},
                 ).rowcount
             if failed:
                 count += session.execute(

@@ -388,6 +388,25 @@ def test_requeue_stale_versions():
     assert scalar("SELECT processing_version FROM articles") == p.version
 
 
+def test_bounded_stale_requeue_takes_recent_unlinked_articles_newest_first():
+    src = fixture_source()
+    old = add_article(src, "Old unrelated story", "Nothing here.", hours=0)
+    new1 = add_article(src, "Recent story one", "Nothing here either.", hours=10)
+    new2 = add_article(src, "Recent story two", "Still nothing.", hours=20)
+    make_processor().run_cycle()
+    with session()() as s:
+        s.execute(text("UPDATE articles SET processing_version = 'p0-old'"))
+        s.execute(text("UPDATE articles SET published_at = now() - interval '60 days' WHERE id = :a"), {"a": old})
+        s.execute(text("UPDATE articles SET published_at = now() - interval '1 day' WHERE id = :a"), {"a": new1})
+        s.execute(text("UPDATE articles SET published_at = now() - interval '2 hours' WHERE id = :a"), {"a": new2})
+        s.commit()
+    p = make_processor()
+    assert p.requeue(stale_versions=True, since_days=14, limit=1, unlinked_only=True) == 1
+    assert scalar(f"SELECT processing_status FROM articles WHERE id = '{new2}'") == "pending"
+    assert p.requeue(stale_versions=True, since_days=14, unlinked_only=True) == 1  # new1 (new2 is queued), never old
+    assert scalar(f"SELECT processing_status FROM articles WHERE id = '{old}'") == "completed"
+
+
 # --- failures, retries, recovery, concurrency, shutdown ----------------------------------------
 def test_model_failure_marks_batch_failed_then_retry_succeeds():
     src = fixture_source()
