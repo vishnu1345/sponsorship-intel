@@ -90,9 +90,10 @@ page). Therefore:
 - `config/cloud-intelligence.env` sets `COMPOSE_PROFILES=search` (SearXNG only, **no Ollama**) and Gemini for
   research/signals/enrichment. Embeddings stay local in article-processor. It also sets `PITCH_LLM_PROVIDER=disabled`
   and console email.
-- Default models in that file are `gemini-3.5-flash-lite` (classification/enrichment) and `gemini-3.6-flash`
-  (agent), with `GEMINI_THINKING_LEVEL=minimal`. Both are listed "Free of charge" on the free tier of the official
-  pricing page as of 2026-12-19. That page shows no free-tier RPM/RPD for text models, so the actual limits are
+- The file uses `gemini-3.5-flash-lite` for every purpose, with `GEMINI_THINKING_LEVEL=minimal`. It is listed
+  "Free of charge" on the free tier of the official pricing page as of 2026-12-19. `gemini-3.6-flash` is also
+  free, but it took 37 s for a trivial prompt and returned 503s in live tests; `gemini-3.8-flash` returned 503
+  "high demand". That page shows no free-tier RPM/RPD for text models, so the actual limits are
   per project in AI Studio. Re-check with `gemini_check --list` before changing models.
 - `config/minimal.env` and `config/full-intelligence.env` are unchanged.
 
@@ -114,6 +115,42 @@ page). Therefore:
 - labels-only demand, pitch provider rejection;
 - daily, token and purpose limits with usage/latency rows;
 - quota deferral without attempts for signals and enrichment, per-provider gates, the pipeline-health usage block.
+
+## Live verification (2026-12-19, free-tier key, `gemini-3.5-flash-lite`)
+- `gemini_check`: key valid; all configured models served.
+- A two-turn function-calling smoke test passed: thought signatures were returned and accepted, and the
+  `functionResponse` turn with role `user` was accepted.
+- First live cycle: every agent call got `400 INVALID_ARGUMENT`. The cause was an existing schema bug:
+  `_inline_refs` stripped every `title` key, which also removed the candidate's `title` property while leaving it
+  in `required`. Ollama ignored it; Gemini validates schemas. After the fix the full tool set is accepted. The
+  circuit gate opened after the failures, as designed.
+- Second cycle: six admin-priority tasks (niches Fashion/Fitness/Beauty, events TVS Motor funding and L&T Finance
+  campaign, one global discovery query). Each ran its deterministic workflow first; the agent followed up only
+  because that workflow found nothing.
+
+| Metric | Deterministic workflows | Gemini agent | Earlier Ollama agent (qwen3:1.7b, 18 runs) |
+|---|---|---|---|
+| Outcome | 6/6 `no_finding` (and 6/6 in the first cycle) | 4 candidates submitted, 1 no finding, 1 failed (503 twice, after its one retry) | 0 candidates: 9 model errors, 2 too many invalid outputs, 7 budget exhausted |
+| Tool calls | — | 36 in total, 33 accepted; 2 schema-invalid submissions were corrected on the next turn, 1 repeated call was refused; no unknown tools | — |
+| Latency | 11–30 s per task (search + fetch) | 1.1–10.2 s per model call (mean 4.7 s); 20–52 s per run | timeouts at 120–300 s |
+| Tokens | 0 | 38 model calls; 16k–39k input and 177–966 output tokens per run (173k / 3.5k in total; prompts grow with each tool result) | — |
+
+- Evidence quality (all 4 candidates are `pending_review`, `sponsorship_confirmed=false`; the validator dropped an
+  unsupported event date and an unsupported website):
+  1. **Lifestyle × Sharvari sale campaign** (`new_event`, from a fetched afaqs page). This is a genuine additional
+     discovery: the article had been stored by RSS a day earlier with **no brand linked** (the generic name
+     "Lifestyle" was not resolved deterministically).
+  2. **NikeSKIMS India launch** (`existing_event_evidence`): accurate and verbatim-supported, but only a weak
+     creator-marketing signal. The creator categories are over-broad (fashion, fitness, health, sports).
+  3. **L&T Finance tagline** and 4. **TVS Motor ₹500 cr Times Cricket stake** (`existing_event_evidence`): both
+     accurate, but each re-cites the event's **same single source**. The task asked for independent corroboration,
+     so they add no new evidence. Their categories (e.g. lifestyle/technology for a lender, entertainment for a
+     cricket stake) are loose.
+- Summary: tool calling works reliably and the shared evidence validation held. There was one real additional
+  discovery. Corroboration tasks still find no independent sources, mostly because search returned none and the
+  agent used no web search in these runs (stored articles only). Human review stays required.
+- Not live-tested: signal classification and brand enrichment on Gemini. Both are covered by mocked tests only; the
+  article-processor was not switched to the cloud config during verification.
 
 ## Limitations
 - Free-tier quotas are per Google Cloud project and are not published per model in the docs. The local limits are
