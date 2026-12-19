@@ -398,3 +398,23 @@ def test_pipeline_health_reports_usage_without_content(make_client):
     usage = body["llm_usage_today"]
     assert usage["rows"][0]["requests"] == 1 and usage["rows"][0]["purpose"] == "signals"
     assert usage["limits"]["daily_requests"] >= 0 and "Find one lead" not in json.dumps(body)
+
+
+def test_tool_schemas_keep_fields_named_title_and_every_required_field_exists():
+    from app.agents.tools import tool_specs
+
+    def check(node):
+        if isinstance(node, dict):
+            for name in node.get("required", []):
+                assert name in node.get("properties", {}), name
+            assert "title" not in node or isinstance(node.get("title"), dict)  # only a property named title
+            for v in node.values():
+                check(v)
+        elif isinstance(node, list):
+            for v in node:
+                check(v)
+
+    specs = {t.name: t.parameters for t in tool_specs()}
+    for schema in specs.values():
+        check(schema)
+    assert "title" in specs["submit_discovery_candidate"]["properties"]["candidate"]["properties"]

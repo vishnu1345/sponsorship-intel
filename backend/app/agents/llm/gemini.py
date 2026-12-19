@@ -214,7 +214,8 @@ def _http_error(resp: httpx.Response) -> LLMError:
     if code == 404:
         return LLMError("Gemini unavailable: model not found for this project (HTTP 404)")
     if code == 400:
-        return LLMError(f"Gemini rejected the request (400 {status or 'INVALID_ARGUMENT'})")
+        detail = _EMAIL.sub("[email]", message)[:160]  # provider's reason (schema/argument), never our key
+        return LLMError(f"Gemini rejected the request (400 {status or 'INVALID_ARGUMENT'}: {detail})")
     if code >= 500:
         return LLMError(f"Gemini returned HTTP {code}", transient=True)
     return LLMError(f"Gemini returned HTTP {code}")

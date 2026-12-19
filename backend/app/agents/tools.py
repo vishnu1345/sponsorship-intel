@@ -552,11 +552,13 @@ def _inline_refs(schema: dict[str, Any]) -> dict[str, Any]:
     """Inline $defs (small local models handle flat schemas better) and drop titles."""
     defs = schema.pop("$defs", {})
 
-    def walk(node):
+    def walk(node, *, names: bool = False):
+        # `names`: keys of a `properties` mapping are field names (a field may be called "title"), not keywords
         if isinstance(node, dict):
-            if "$ref" in node:
+            if "$ref" in node and not names:
                 return walk(dict(defs[node["$ref"].split("/")[-1]]))
-            return {k: walk(v) for k, v in node.items() if k != "title"}
+            return {k: walk(v, names=(k == "properties" and not names)) for k, v in node.items()
+                    if names or k != "title"}
         if isinstance(node, list):
             return [walk(v) for v in node]
         return node
