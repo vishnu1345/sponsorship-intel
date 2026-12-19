@@ -50,6 +50,10 @@ services:
       - ./backend/tests:/app/tests
       - model-cache:/models
 
+  youtube-worker:
+    volumes:
+      - ./backend/app:/app/app
+
   recruitment-worker:
     volumes:
       - ./backend/app:/app/app

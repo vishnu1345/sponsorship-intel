@@ -1255,7 +1255,7 @@ class LeadFeedback(Base):
     score_snapshot: Mapped[dict | None] = mapped_column(JSONB)
 
 
-LLM_USAGE_PURPOSES = ("research_agent", "signals", "enrichment", "recruitment")
+LLM_USAGE_PURPOSES = ("research_agent", "signals", "enrichment", "recruitment", "youtube")
 
 
 class LLMUsage(Base):
@@ -2447,3 +2447,20 @@ class AdapterRun(Base):
     metrics: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
     checkpoint_after: Mapped[dict | None] = mapped_column(JSONB)
     error: Mapped[str | None] = mapped_column(Text)  # sanitized
+
+
+class YouTubeQuota(Base):
+    __tablename__ = "youtube_quota"
+    __table_args__ = (
+        CheckConstraint("pool IN ('search', 'read') AND used >= 0", name="ck_youtube_quota_values"),
+    )
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    pool: Mapped[str] = mapped_column(Text, primary_key=True)
+    used: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class YouTubeRemoval(Base):
+    __tablename__ = "youtube_removals"
+
+    channel_digest: Mapped[str] = mapped_column(Text, primary_key=True)

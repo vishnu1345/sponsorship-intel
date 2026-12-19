@@ -300,3 +300,10 @@ search, fetch and wall-clock budgets, revalidation, polling interval and optiona
 `EVIDENCE_ADAPTERS_ENABLED` and the `recruitment_discovery` database flag must be enabled before external work.
 The provider uses the existing `SEARCH_*`, `SEARXNG_BASE_URL` and `GEMINI_*` variables. See
 [MS2 operations](phases/phase-ms2-recruitment.md).
+
+### YouTube worker (MS3)
+
+The optional `youtube` Compose profile runs `app.workers.youtube_worker`. The `YOUTUBE_*` settings in
+`.env.example` control the API key, use approval, region, language, recency, search and read quota pools, runtime,
+refresh workload and optional metered Gemini. The shared evidence master switch and the adapter flag govern
+discovery. See [MS3 operations and API retention](phases/phase-ms3-youtube.md).

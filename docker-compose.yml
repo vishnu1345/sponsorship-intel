@@ -378,6 +378,47 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  youtube-worker:
+    profiles: ["youtube"]
+    build:
+      context: ./backend
+      target: dev
+    command: ["python", "-m", "app.workers.youtube_worker"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      RUN_MIGRATIONS: "false"
+      EVIDENCE_ADAPTERS_ENABLED: ${EVIDENCE_ADAPTERS_ENABLED:-false}
+      EVIDENCE_DISABLED_ADAPTERS: ${EVIDENCE_DISABLED_ADAPTERS:-}
+      YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}
+      YOUTUBE_USE_APPROVED: ${YOUTUBE_USE_APPROVED:-false}
+      YOUTUBE_CATEGORIES: ${YOUTUBE_CATEGORIES:-}
+      YOUTUBE_REGION: ${YOUTUBE_REGION:-IN}
+      YOUTUBE_LANGUAGES: ${YOUTUBE_LANGUAGES:-en,hi}
+      YOUTUBE_RECENCY_DAYS: ${YOUTUBE_RECENCY_DAYS:-90}
+      YOUTUBE_SEARCHES_PER_RUN: ${YOUTUBE_SEARCHES_PER_RUN:-4}
+      YOUTUBE_DAILY_SEARCHES: ${YOUTUBE_DAILY_SEARCHES:-25}
+      YOUTUBE_DAILY_UNITS: ${YOUTUBE_DAILY_UNITS:-500}
+      YOUTUBE_UNITS_PER_RUN: ${YOUTUBE_UNITS_PER_RUN:-30}
+      YOUTUBE_CHANNELS_PER_RUN: ${YOUTUBE_CHANNELS_PER_RUN:-4}
+      YOUTUBE_VIDEOS_PER_RUN: ${YOUTUBE_VIDEOS_PER_RUN:-50}
+      YOUTUBE_RUNTIME_SECONDS: ${YOUTUBE_RUNTIME_SECONDS:-120}
+      YOUTUBE_INTERVAL_SECONDS: ${YOUTUBE_INTERVAL_SECONDS:-21600}
+      YOUTUBE_LLM_CALLS: ${YOUTUBE_LLM_CALLS:-0}
+      YOUTUBE_GEMINI_APPROVED: ${YOUTUBE_GEMINI_APPROVED:-false}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      GEMINI_THINKING_LEVEL: ${GEMINI_THINKING_LEVEL:-}
+      GEMINI_TIMEOUT_SECONDS: ${GEMINI_TIMEOUT_SECONDS:-60}
+      GEMINI_MIN_OUTPUT_TOKENS: ${GEMINI_MIN_OUTPUT_TOKENS:-256}
+      GEMINI_MIN_INTERVAL_SECONDS: ${GEMINI_MIN_INTERVAL_SECONDS:-6}
+      GEMINI_DAILY_REQUEST_LIMIT: ${GEMINI_DAILY_REQUEST_LIMIT:-150}
+      GEMINI_DAILY_TOKEN_LIMIT: ${GEMINI_DAILY_TOKEN_LIMIT:-500000}
+      GEMINI_PURPOSE_DAILY_REQUESTS: ${GEMINI_PURPOSE_DAILY_REQUESTS:-research_agent:80,signals:40,enrichment:30}
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
   recruitment-worker:
     # The profile and both adapter switches are required for scheduled external discovery.
     profiles: ["recruitment"]

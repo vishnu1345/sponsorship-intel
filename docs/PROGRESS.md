@@ -27,8 +27,11 @@ Keep this file short and current: update it whenever a phase lands or a decision
 | Pilot | Private 72-hour pilot deployment: production overlay (`docker-compose.pilot.yml`, Caddy HTTPS, prod frontend/runtime images, log rotation), invite-only signup/login and `users.is_pilot` (`PILOT_ALLOWED_EMAILS`), email only to approved recipients and never to synthetic accounts, evidence links in digests, pilot-only "no new opportunities" status email (migration 0021), operator test email, `deploy/pilot.sh` runbook and `app.pilot_report` | PILOT.md |
 | MS1 | Multi-source foundation: unified `evidence_records` (source-independent, unknown vs observed dates, fingerprints, origins), `sponsorship_signals` with 14-type taxonomy in 4 classes (brand-discovery candidates are never signals), conservative identity resolution (ambiguous/unresolved stay candidates), independent-corroboration rules, observed creator/brand relationships (public handles only), adapter framework (disabled by default, quotas, leases, checkpoints, safe-fetch gateway; no external adapter shipped), idempotent bounded mirror of the existing news pipeline (migration 0022); nothing is creator-visible (`creator_eligibility='not_evaluated'`) | MULTI_SOURCE_INTELLIGENCE.md, phase-ms1 |
 | MS2 | Opt-in direct creator recruitment adapter, bounded public-page discovery and verification, revalidation, internal CLI and scheduled worker (migrations 0023 and 0024) | phase-ms2-recruitment |
+| MS3 | Opt-in official YouTube Data API adapter with conservative disclosure extraction, persistent quotas, internal evidence and relationships, refresh and removal (0025). Live trial blocked by missing API credentials and project approval. | phase-ms3-youtube |
 
 _MS1 verification (local, 2026-12-19): full backend suite `pytest -W error` 1055 passed, 1 skipped (opt-in); 33 new tests (27 evidence, 6 legacy compatibility); `alembic check` clean; migration 0022 downgrade/upgrade round-trip; historical mirror on the dev database: 491 articles, 35 signals, second run changes nothing._
+
+_MS3 local verification: 144 targeted tests passed with mocked YouTube and Gemini. Migration 0025 round-tripped on an isolated database, applied locally, and passed Alembic drift detection. The worker started at 0025 and skipped external calls. No local YouTube key or approved project was configured._
 
 _MS2 verification (local, 2026-12-19): full backend regression run 1075 passed, 5 skipped. The final focused evidence,
 recruitment, fetch and Gemini suite passed all 161 tests after the live-review corrections. Isolated round-trips for
@@ -45,7 +48,7 @@ technology queries returned upstream errors. See [the experiment log](phases/pha
 - Nothing is sent to brands (no outreach). Creators get in-app digests, and email only after explicit opt-in; the default email provider is `console` (simulates). No production email delivery is configured or authorized; Mailpit is dev-only.
 - Notification cooldown moves only on a qualifying delivery (in-app persisted or SMTP-accepted email); simulated/failed/unknown never count. Delivery is at-least-once for definite failures and at-most-once for ambiguous SMTP outcomes: no exactly-once claim.
 - Instagram data is self-reported; no Meta integration yet. Legal pages are placeholders.
-- Migrations run at backend start (`alembic upgrade head`); latest migration `0024`.
+- Migrations run at backend start (`alembic upgrade head`); latest migration `0025`.
 - Phase 15D: profile changes queue matching (never inline inference); research shares the worker by group with aging, admin requests (priority 90) first; unavailable providers are gated, never retried in a loop; synthetic accounts are only marked explicitly (CLI/fixtures), never inferred from email domains, never deleted.
 - Phase 14: admin = `users.is_admin` checked in the DB per request, granted only by `python -m app.admin_cli`; admin jobs are one active per kind (partial unique index) run by the existing workers; frontend stays plain CSS (no Tailwind/shadcn migration).
 
@@ -66,7 +69,7 @@ technology queries returned upstream errors. See [the experiment log](phases/pha
 - MS1: new signal types are never published to creators until a per-type eligibility policy is validated; `paid` is recorded only with explicit evidence; synthetic evidence is DB-isolated; adapters are off by default and use only the safe-fetch gateway.
 
 ## Upcoming work (not started; confirm scope before starting)
-- **Multi-source phases 3-10** (YouTube, reverse discovery, website monitoring, affiliate/agency, e-commerce/hiring, Meta/Instagram, historical prediction, multi-signal ranking): see MULTI_SOURCE_INTELLIGENCE.md.
+- **Multi-source phases 4-10** (reverse discovery, website monitoring, affiliate/agency, e-commerce/hiring, Meta/Instagram, historical prediction, multi-signal ranking): see MULTI_SOURCE_INTELLIGENCE.md.
 - **Phase 16: privacy and security hardening** (postponed from 15).
 - Production hardening: JWT revocation, finer admin roles, production images, egress controls.
 - Terms re-acceptance, matching-profile settings UI.

@@ -56,7 +56,7 @@ independent publishers/origins only; (5) nothing reaches creators until a valida
 | Phase | Scope | Builds on MS1 | Open questions to settle first |
 |-------|-------|---------------|--------------------------------|
 | 2 Direct recruitment discovery | Brand and agency recruitment, ambassador programs and application links | Opt-in adapter, public pages via the safe-fetch gateway, quoted requirements and revalidation | Validate coverage and approve a creator-facing policy before publication |
-| 3 YouTube mining | Public video titles/descriptions with disclosure labels (#ad, paid promotion) | `disclosed_sponsorship`, observed creators/relationships, `creator_report`-style evidence | Official YouTube Data API only (quota!) vs none; no scraping |
+| 3 YouTube mining | [Official API metadata and disclosure evidence](phases/phase-ms3-youtube.md) | Opt-in leased adapter, dated video evidence, internal relationships and quota counters | Validate findings with an approved API project before live use |
 | 4 Reverse sponsorship discovery | Start from creator posts to find brands (disclosure → brand) | `resolve_brand`, relationships, ambiguous-candidate queue | Handle→brand false positives; consent/PII boundary |
 | 5 Website monitoring | Change detection on brand pages (new creator/affiliate page) | `revision` + fingerprint history, `freshness`, first-party grading | Politeness budgets per host |
 | 6 Affiliate / agency discovery | Public affiliate-network listings, agency rosters | `affiliate_partnership`, `agency_recruitment`, `brand_discovery` candidates | Network terms of use |
