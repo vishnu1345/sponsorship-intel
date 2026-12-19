@@ -59,6 +59,9 @@ export default function DigestDetailView() {
         <Channel name="In app" c={d.channels.in_app} />
         <Channel name="Email" c={d.channels.email} />
       </ul>
+      {d.item_count === 0 && (
+        <p data-testid="digest-status-only">No new opportunities matched your profile for this digest. This was a status update only.</p>
+      )}
       <ol className="opp-list">
         {d.items.map((i) => (
           <li key={i.position} className={`opp-card ${i.snapshot.sponsorship_confirmed ? "kind-explicit_collaboration" : "kind-potential"}`} data-testid="digest-item">

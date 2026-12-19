@@ -78,11 +78,21 @@ class Settings(BaseSettings):
     # --- Temporary internal admin API key (X-Admin-API-Key). Unset = admin API disabled. ---
     admin_api_key: SecretStr | None = None
 
+    # --- Private pilot: when set, only these addresses may sign up or log in (comma-separated). Empty = open. ---
+    pilot_allowed_emails: Annotated[frozenset[str], NoDecode] = Field(default_factory=frozenset)
+
     @field_validator("trusted_origins", mode="before")
     @classmethod
     def _split_origins(cls, value: object) -> object:
         if isinstance(value, str):
             return [o.strip().rstrip("/") for o in value.split(",") if o.strip()]
+        return value
+
+    @field_validator("pilot_allowed_emails", mode="before")
+    @classmethod
+    def _split_pilot_emails(cls, value: object) -> object:
+        if isinstance(value, str):
+            return frozenset(e.strip().lower() for e in value.split(",") if e.strip())
         return value
 
     @field_validator("jwt_secret")

@@ -42,7 +42,7 @@ export default function DigestList() {
         <ul className="digest-list">
           {data.items.map((d) => (
             <li key={d.id} className="profile-card" data-testid="digest-row">
-              <h2><Link href={`/dashboard/digests/${d.id}`}>{d.item_count} {d.item_count === 1 ? "opportunity" : "opportunities"} · {whenText(d.scheduled_for, d.timezone)}</Link></h2>
+              <h2><Link href={`/dashboard/digests/${d.id}`}>{d.item_count === 0 ? "Status update: no new opportunities" : `${d.item_count} ${d.item_count === 1 ? "opportunity" : "opportunities"}`} · {whenText(d.scheduled_for, d.timezone)}</Link></h2>
               <p className="hint">
                 {d.frequency === "weekly" ? "Weekly" : "Daily"} digest{d.trigger === "manual" ? " (manual run)" : ""} ·
                 In app: {deliveryLabel(d.channels.in_app?.status)} · Email: {deliveryLabel(d.channels.email?.status)}

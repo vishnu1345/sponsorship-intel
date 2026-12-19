@@ -59,8 +59,11 @@ def _clear_auth_cookies(response: Response, settings: Settings) -> None:
     response_model=UserOut,
     dependencies=[Depends(auth_rate_limit), Depends(verify_trusted_origin)],
 )
-def signup(body: SignupRequest, db: DbSession) -> UserOut:
-    user = User(email=body.email, hashed_password=hash_password(body.password))
+def signup(body: SignupRequest, db: DbSession, settings: SettingsDep) -> UserOut:
+    pilot = settings.pilot_allowed_emails
+    if pilot and body.email.lower() not in pilot:  # private pilot: invited addresses only
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="Registration is limited to invited pilot accounts")
+    user = User(email=body.email, hashed_password=hash_password(body.password), is_pilot=bool(pilot))
     db.add(user)
     try:
         db.commit()
@@ -86,6 +89,8 @@ def login(body: LoginRequest, response: Response, db: DbSession, settings: Setti
     valid, updated_hash = verify_password(body.password, user.hashed_password if user else None)
     if user is None or not valid or not user.is_active:
         raise _INVALID_CREDENTIALS
+    if settings.pilot_allowed_emails and user.email.lower() not in settings.pilot_allowed_emails:
+        raise _INVALID_CREDENTIALS  # private pilot: same answer as a wrong password (no account probing)
     if updated_hash:
         user.hashed_password = updated_hash
         db.commit()

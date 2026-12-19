@@ -66,6 +66,8 @@ class User(TimestampMixin, Base):
     # Phase 15D: explicit marker for synthetic / test accounts (set only by `python -m app.admin_cli`, never by the
     # API or inferred from the email). Synthetic creators are excluded from demand aggregates and quality metrics.
     is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # Private pilot: set at signup when PILOT_ALLOWED_EMAILS is configured (an invited pilot account).
+    is_pilot: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )

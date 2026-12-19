@@ -3,7 +3,8 @@
 from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from typing_extensions import Annotated
 
 DEFAULT_TIMEZONE = "Asia/Kolkata"
 DEFAULT_HOUR = 9
@@ -41,6 +42,19 @@ class DigestSettings(BaseSettings):
     smtp_starttls: bool = False
     smtp_use_ssl: bool = False
     smtp_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
+
+    # Private pilot. PILOT_ALLOWED_EMAILS (shared with the backend) also restricts email RECIPIENTS: when set,
+    # mail to any other address is cancelled (recipient_not_allowed). Synthetic accounts are never emailed.
+    pilot_allowed_emails: Annotated[frozenset[str], NoDecode] = Field(default_factory=frozenset)
+    # Pilot-only daily status email when nothing new qualifies (says so; never repeats or invents opportunities).
+    digest_empty_status_email: bool = False
+
+    @field_validator("pilot_allowed_emails", mode="before")
+    @classmethod
+    def _split_pilot_emails(cls, value: object) -> object:
+        if isinstance(value, str):
+            return frozenset(e.strip().lower() for e in value.split(",") if e.strip())
+        return value
 
     @field_validator("app_base_url")
     @classmethod

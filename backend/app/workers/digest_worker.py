@@ -5,6 +5,9 @@
     python -m app.workers.digest_worker --once --user-id <user-id> --force
                                                         # manual digest for one user now (ignores the schedule only;
                                                         # eligibility, cooldown and consent rules still apply)
+    python -m app.workers.digest_worker --test-email you@example.com
+                                                        # one plain test message through EMAIL_PROVIDER; only to an
+                                                        # address in PILOT_ALLOWED_EMAILS (required for smtp)
 
 Safe to run several instances: due preference rows and outbox rows are claimed with FOR UPDATE SKIP LOCKED.
 SIGTERM/SIGINT: the item in flight finishes, unprocessed claims are released, sleeps are interrupted.
@@ -72,11 +75,40 @@ def run(settings: DigestSettings, *, once: bool, stop: threading.Event, user_id:
         logger.info(kv("worker.stopped"))
 
 
+def send_test_email(settings: DigestSettings, to: str, provider=None) -> int:
+    """Operator check of the provider: one fixed message, no user data, no digest/outbox rows. Prints only the
+    outcome (provider acceptance is not inbox receipt: confirm in the mailbox)."""
+    from app.notifications.providers import AmbiguousDelivery, DeliveryError, OutgoingEmail
+
+    to = to.strip().lower()
+    if settings.email_provider != "console" and to not in settings.pilot_allowed_emails:
+        print("Refused: the address must be listed in PILOT_ALLOWED_EMAILS.", file=sys.stderr)
+        return 1
+    provider = provider or build_provider(settings)
+    stamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    text = (f"This is a test message from the Sponsorship Intel pilot ({stamp}).\n\n"
+            f"If you received it, email delivery works. Dashboard: {settings.app_base_url}/dashboard\n"
+            "No action is needed. This is not a sponsorship offer.")
+    msg = OutgoingEmail(to=to, subject=f"Sponsorship Intel pilot: test email ({stamp})", text=text,
+                        html="<p>" + text.replace("\n\n", "</p><p>") + "</p>",
+                        message_id=f"<test-{uuid.uuid4()}@sponsorship-intel.local>",
+                        unsubscribe_url=f"{settings.app_base_url}/dashboard/settings")
+    try:
+        result = provider.send(msg)
+    except (DeliveryError, AmbiguousDelivery) as exc:
+        print(f"Not accepted: {getattr(exc, 'code', type(exc).__name__)}", file=sys.stderr)
+        return 1
+    print(f"{'Simulated (nothing sent)' if result.simulated else 'Accepted by the provider'}: "
+          f"{result.provider}, message-id {msg.message_id}. Check the inbox to confirm receipt.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.workers.digest_worker", description=__doc__.splitlines()[0])
     parser.add_argument("--once", action="store_true", help="run one tick and exit")
     parser.add_argument("--user-id", type=uuid.UUID, help="user to generate a manual digest for (with --force)")
     parser.add_argument("--force", action="store_true", help="generate a digest now for --user-id, ignoring the schedule")
+    parser.add_argument("--test-email", metavar="ADDRESS", help="send one test message to an approved address")
     args = parser.parse_args(argv)
     if args.force and not (args.once and args.user_id):
         parser.error("--force requires --once and --user-id")
@@ -90,6 +122,8 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         logger.error(kv("worker.config_error", error=type(exc).__name__, detail=str(exc).splitlines()[0]))
         return 1
+    if args.test_email:
+        return send_test_email(settings, args.test_email)
     return run(settings, once=args.once, stop=stop, user_id=args.user_id, force=args.force)
 
 

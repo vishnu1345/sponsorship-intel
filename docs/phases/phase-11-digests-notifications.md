@@ -65,6 +65,17 @@ an authenticated detail link (`APP_BASE_URL/dashboard/opportunities/{lead_id}`, 
 `List-Unsubscribe` + `List-Unsubscribe-Post: List-Unsubscribe=One-Click`. Optional **Mailpit** (dev only) is in
 `docker-compose.override.yml`: set `EMAIL_PROVIDER=smtp`, `SMTP_HOST=mailpit`; inbox at `http://127.0.0.1:8025`.
 
+Private-pilot additions (see `docs/PILOT.md`):
+- Each item also lists up to two **evidence links**: the event's public source articles, representative first, http(s)
+  only, escaped. They are stored in the snapshot (`evidence`).
+- **Recipient guard**: synthetic accounts are never emailed. With `PILOT_ALLOWED_EMAILS` set, any other recipient is
+  cancelled with `recipient_not_allowed` before the provider is called.
+- **Status email** (`DIGEST_EMPTY_STATUS_EMAIL=true`, pilot accounts only): when nothing qualifies at the scheduled
+  time, a zero-item digest is recorded and one email says no new opportunities were found. It recommends nothing,
+  repeats nothing, creates no in-app notice and does not move the cooldown. Migration `0021` allows `item_count = 0`.
+- **Test email**: `python -m app.workers.digest_worker --test-email ADDRESS` sends one fixed message (no user data, no
+  digest rows) to an address in `PILOT_ALLOWED_EMAILS`. It prints provider acceptance, which is not inbox receipt.
+
 ## Consent and unsubscribe
 
 Email requires `email_opt_in = true`, set only by the user (`PATCH /notifications/preferences`, strict boolean). Consent is

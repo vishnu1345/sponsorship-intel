@@ -18,7 +18,7 @@ import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from sqlalchemy import and_, exists, or_, select
+from sqlalchemy import and_, exists, or_, select, text
 from sqlalchemy.orm import aliased
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
@@ -60,7 +60,25 @@ def _reason(lead: Lead) -> str | None:
     return str(pick["text"])[:300] if pick else None
 
 
-def snapshot(lead: Lead, event: Event, brand: Brand, stage: str, now: datetime) -> dict:
+def evidence_links(s: Session, event_id: uuid.UUID, limit: int = 2) -> list[dict]:
+    """Public source articles behind the event (representative first, then newest); http(s) links only."""
+    rows = s.execute(text("""
+        SELECT a.title, a.url, src.name FROM event_articles ea JOIN articles a ON a.id = ea.article_id
+        LEFT JOIN sources src ON src.id = a.source_id WHERE ea.event_id = :e
+        ORDER BY ea.is_representative DESC, a.published_at DESC NULLS LAST LIMIT 10"""), {"e": event_id}).all()
+    out, seen = [], set()
+    for title, url, source in rows:
+        if not url or not url.startswith(("https://", "http://")) or url in seen:
+            continue
+        seen.add(url)
+        out.append({"title": (title or "")[:200], "url": url[:500], "source": (source or "")[:80]})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def snapshot(lead: Lead, event: Event, brand: Brand, stage: str, now: datetime,
+             evidence: list[dict] | None = None) -> dict:
     return {"brand_name": brand.name, "brand_website": brand.website, "event_title": event.name,
             "signal_type": event.signal_type,
             "opportunity_kind": opportunity_kind(event.signal_type, event.creator_collaboration_confirmed),
@@ -68,7 +86,7 @@ def snapshot(lead: Lead, event: Event, brand: Brand, stage: str, now: datetime) 
             "score": float(lead.score), "tier": lead.tier, "crm_stage": stage,
             "expires_at": event.expires_at.isoformat() if event.expires_at else None,
             "event_date": event.event_date.isoformat() if event.event_date else None,
-            "scoring_version": lead.scoring_version, "selected_at": now.isoformat()}
+            "scoring_version": lead.scoring_version, "selected_at": now.isoformat(), "evidence": evidence or []}
 
 
 def select_candidates(s: Session, user_id: uuid.UUID, now: datetime, settings: DigestSettings) -> list[Candidate]:
@@ -110,7 +128,7 @@ def select_candidates(s: Session, user_id: uuid.UUID, now: datetime, settings: D
             continue
         brands.add(brand.id)
         out.append(Candidate(lead.id, brand.id, event.id, float(lead.score), fp,
-                             snapshot(lead, event, brand, st or "new", now)))
+                             snapshot(lead, event, brand, st or "new", now, evidence_links(s, event.id))))
         if len(out) >= settings.digest_max_leads:
             break
     return out

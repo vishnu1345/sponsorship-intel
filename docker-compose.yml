@@ -56,6 +56,8 @@ services:
       # Temporary internal admin key (X-Admin-API-Key). Backend only: never passed to the
       # frontend. Empty/unset disables the admin API (503). See CLAUDE.md > Admin API key.
       ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      # Private pilot: when set, only these addresses may sign up / log in (and receive email, digest-worker).
+      PILOT_ALLOWED_EMAILS: ${PILOT_ALLOWED_EMAILS:-}
       # Search (Phase 8): query vectors from the article-processor (internal); without it search is keyword-only.
       QUERY_EMBEDDING_URL: ${QUERY_EMBEDDING_URL:-http://article-processor:8001}
       # Phase 15D: profile edits within this window are coalesced into one creator matching request.
@@ -188,6 +190,8 @@ services:
       SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
       SMTP_USE_SSL: ${SMTP_USE_SSL:-false}
       SMTP_TIMEOUT_SECONDS: ${SMTP_TIMEOUT_SECONDS:-15}
+      PILOT_ALLOWED_EMAILS: ${PILOT_ALLOWED_EMAILS:-}
+      DIGEST_EMPTY_STATUS_EMAIL: ${DIGEST_EMPTY_STATUS_EMAIL:-false}
     depends_on:
       postgres:
         condition: service_healthy

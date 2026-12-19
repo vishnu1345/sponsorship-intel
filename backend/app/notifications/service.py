@@ -41,6 +41,7 @@ class TickReport:
     scheduled: int = 0
     digests: int = 0
     empty: int = 0
+    status: int = 0  # pilot "no new opportunities" status emails queued
     skipped: int = 0
     claimed: int = 0
     sent: int = 0
@@ -98,14 +99,31 @@ def _mark_cooldown(s: Session, digest_id: uuid.UUID, when: datetime) -> None:
 
 def generate_for(s: Session, prefs: NotificationPreference, scheduled_for: datetime, now: datetime,
                  settings: DigestSettings, trigger: str) -> str:
-    """Returns 'digest' | 'empty' | 'skipped'. Caller holds the preference row lock and commits."""
+    """Returns 'digest' | 'status' | 'empty' | 'skipped'. Caller holds the preference row lock and commits."""
     user = s.get(User, prefs.user_id)
     email_on = prefs.email_opt_in and prefs.digest_frequency != "disabled"
     if user is None or not user.is_active or prefs.digest_frequency == "disabled" or not (email_on or prefs.in_app_enabled):
         return "skipped"
     items = select_candidates(s, prefs.user_id, now, settings)
     if not items:
-        return "empty"
+        if not (settings.digest_empty_status_email and email_on and user.is_pilot and not user.is_synthetic):
+            return "empty"
+        # private pilot: a zero-item digest = "no new qualifying opportunities" status email (no in-app notice,
+        # no cooldown: nothing was recommended)
+        did = s.scalar(insert(Digest).values(
+            id=uuid.uuid4(), user_id=prefs.user_id, scheduled_for=scheduled_for, frequency=prefs.digest_frequency,
+            timezone=prefs.timezone, trigger=trigger, item_count=0)
+            .on_conflict_do_nothing(constraint="uq_digests_user_scheduled").returning(Digest.id))
+        if did is None:
+            return "skipped"
+        d = NotificationDelivery(digest_id=did, user_id=prefs.user_id, channel="email", status="pending",
+                                 provider=settings.email_provider)
+        s.add(d)
+        s.flush()
+        s.add(NotificationOutbox(delivery_id=d.id, user_id=prefs.user_id, max_attempts=settings.digest_max_attempts,
+                                 available_at=now))
+        s.flush()
+        return "status"
     did = s.scalar(insert(Digest).values(
         id=uuid.uuid4(), user_id=prefs.user_id, scheduled_for=scheduled_for, frequency=prefs.digest_frequency,
         timezone=prefs.timezone, trigger=trigger, item_count=len(items))
@@ -155,8 +173,8 @@ def generate_due(sm: sessionmaker, settings: DigestSettings, now: datetime, repo
                 outcome = generate_for(s, prefs, due, now, settings, "scheduled")
                 s.commit()
                 report.scheduled += 1
-                setattr(report, {"digest": "digests", "empty": "empty", "skipped": "skipped"}[outcome],
-                        getattr(report, {"digest": "digests", "empty": "empty", "skipped": "skipped"}[outcome]) + 1)
+                name = {"digest": "digests", "status": "status", "empty": "empty", "skipped": "skipped"}[outcome]
+                setattr(report, name, getattr(report, name) + 1)
             except Exception as exc:  # per-user failure isolation; the row stays due and is retried next tick
                 s.rollback()
                 report.errors += 1
@@ -275,6 +293,13 @@ def process_claim(sm: sessionmaker, settings: DigestSettings, provider: EmailPro
         if prefs is None or not prefs.email_opt_in or prefs.digest_frequency == "disabled" or user is None \
                 or not user.is_active:
             _finish(s, claim, outbox="cancelled", delivery="cancelled", code="consent_withdrawn", now=now_fn())
+            s.commit()
+            report.cancelled += 1
+            return
+        if user.is_synthetic or (settings.pilot_allowed_emails
+                                 and user.email.lower() not in settings.pilot_allowed_emails):
+            # fixture accounts are never emailed; a pilot deployment emails only its approved recipients
+            _finish(s, claim, outbox="cancelled", delivery="cancelled", code="recipient_not_allowed", now=now_fn())
             s.commit()
             report.cancelled += 1
             return
