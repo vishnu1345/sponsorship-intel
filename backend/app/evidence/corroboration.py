@@ -31,13 +31,13 @@ COUNTING_STATUSES = ("unverified", "verified")
 
 
 def find_origin(s: Session, *, fingerprint: str, near: int | None, max_distance: int, exclude_identity: tuple[str, str],
-                now: datetime) -> uuid.UUID | None:
+                now: datetime, is_synthetic: bool = False) -> uuid.UUID | None:
     """Root evidence this one copies, if any (exact fingerprint first, then bounded near-duplicate scan)."""
     row = s.execute(text("""
         SELECT COALESCE(origin_evidence_id, id) FROM evidence_records
-        WHERE content_fingerprint = :f AND NOT (source_type = :st AND identity_key = :ik)
+        WHERE content_fingerprint = :f AND is_synthetic = :syn AND NOT (source_type = :st AND identity_key = :ik)
         ORDER BY COALESCE(published_at, observed_at), created_at LIMIT 1
-    """), {"f": fingerprint, "st": exclude_identity[0], "ik": exclude_identity[1]}).first()
+    """), {"f": fingerprint, "syn": is_synthetic, "st": exclude_identity[0], "ik": exclude_identity[1]}).first()
     if row:
         return row[0]
     if near is None or max_distance <= 0:
@@ -45,12 +45,12 @@ def find_origin(s: Session, *, fingerprint: str, near: int | None, max_distance:
     row = s.execute(text("""
         SELECT COALESCE(origin_evidence_id, id) FROM (
             SELECT id, origin_evidence_id, near_fingerprint, published_at, observed_at FROM evidence_records
-            WHERE near_fingerprint IS NOT NULL AND observed_at >= :since
+            WHERE is_synthetic = :syn AND near_fingerprint IS NOT NULL AND observed_at >= :since
               AND NOT (source_type = :st AND identity_key = :ik)
             ORDER BY observed_at DESC LIMIT :lim) recent
         WHERE bit_count(((recent.near_fingerprint # :n)::bit(64))) <= :d
         ORDER BY COALESCE(published_at, observed_at) LIMIT 1
-    """), {"since": now - timedelta(days=NEAR_WINDOW_DAYS), "lim": NEAR_SCAN_LIMIT, "n": near, "d": max_distance,
+    """), {"syn": is_synthetic, "since": now - timedelta(days=NEAR_WINDOW_DAYS), "lim": NEAR_SCAN_LIMIT, "n": near, "d": max_distance,
            "st": exclude_identity[0], "ik": exclude_identity[1]}).first()
     return row[0] if row else None
 

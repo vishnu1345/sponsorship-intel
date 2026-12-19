@@ -33,6 +33,8 @@ class RateLimit:
 class Quota:
     max_requests_per_day: int | None = 500       # None = unlimited (internal adapters only)
     max_items_per_run: int = 50
+    max_requests_per_run: int | None = None      # hard cap on fetches per run (in addition to the daily quota)
+    max_runtime_seconds: int | None = None       # hard wall-clock cap per run
 
 
 @dataclass(frozen=True)
@@ -95,6 +97,7 @@ class SignalCandidate:
     platform: str | None = None
     compensation_type: str = "unknown"
     compensation_basis: str | None = None
+    compensation_quote: str | None = None
     topic_key: str = ""
     requirements: dict[str, Any] | None = None
     requirements_quote: str | None = None
@@ -102,6 +105,7 @@ class SignalCandidate:
     expires_at: datetime | None = None
     summary: str | None = None
     role: str = "primary"
+    reasons: tuple[str, ...] = ()
 
 
 class AccessDenied(Exception):
@@ -118,6 +122,7 @@ class AdapterContext:
     gateway: Any                                  # SafeFetchGateway (or a test double with the same interface)
     now: Callable[[], datetime]
     checkpoint: dict[str, Any]
+    state: dict[str, Any] = field(default_factory=dict)   # per-run scratch (budgets, counters); never persisted
 
 
 class SourceAdapter(ABC):
@@ -137,6 +142,17 @@ class SourceAdapter(ABC):
 
     def validate(self, draft: EvidenceDraft, candidates: list[SignalCandidate]) -> tuple[list[SignalCandidate], list[str]]:
         return default_validate(draft, candidates)
+
+    def prepare_candidates(self, session, ctx: AdapterContext, draft: EvidenceDraft, evidence, candidates):
+        return candidates
+
+    def after_persist(self, session, ctx: AdapterContext, draft: EvidenceDraft, evidence, signals: list) -> None:
+        """Adapter-specific bookkeeping inside the persistence transaction (e.g. availability, revalidation schedule)."""
+
+    def handle_failure(self, session, ctx: AdapterContext, item: DiscoveredItem, exc: BaseException) -> bool:
+        """Called in its own transaction when an item failed; return True if the failure was an expected, recorded outcome
+        (e.g. a revalidated page that is gone) and should not count as an item error."""
+        return False
 
     def advance_checkpoint(self, checkpoint: dict[str, Any], item: DiscoveredItem, draft: EvidenceDraft) -> dict[str, Any]:
         return checkpoint
@@ -163,20 +179,32 @@ class SafeFetchGateway:
     redirects re-checked, size/time limits) and RobotsPolicy, and adds the adapter's request quota and rate limit."""
 
     def __init__(self, fetcher, robots, spec: AdapterSpec, *, max_requests: int | None = None,
-                 sleep: Callable[[float], object] = time.sleep, monotonic: Callable[[], float] = time.monotonic) -> None:
+                 sleep: Callable[[float], object] = time.sleep, monotonic: Callable[[], float] = time.monotonic,
+                 count_http_attempts: bool = False, url_allowed: Callable[[str], bool] | None = None) -> None:
         self.fetcher, self.robots, self.spec = fetcher, robots, spec
         self.max_requests = max_requests
         self.requests = 0
+        self.count_http_attempts, self.url_allowed = count_http_attempts, url_allowed
+        self.on_request: Callable[[], None] | None = None
         self._sleep, self._monotonic, self._last = sleep, monotonic, None
 
-    def get(self, url: str, **kwargs):
+    def _before_request(self, url: str) -> None:
         if self.max_requests is not None and self.requests >= self.max_requests:
             raise QuotaExceeded(self.spec.key)
+        if self.url_allowed is not None and not self.url_allowed(url):
+            raise AccessDenied("destination outside adapter access policy")
         if self.spec.capabilities.robots_required and self.robots is not None and not self.robots.allowed(url):
             raise AccessDenied(f"robots.txt disallows {url}")
         interval = 60.0 / max(1, self.spec.rate_limit.requests_per_minute)
         if self._last is not None and (wait := interval - (self._monotonic() - self._last)) > 0:
             self._sleep(wait)
+        if self.on_request is not None:
+            self.on_request()
         self.requests += 1
         self._last = self._monotonic()
+    def get(self, url: str, **kwargs):
+        if self.count_http_attempts:
+            kwargs["before_request"] = self._before_request
+        else:
+            self._before_request(url)
         return self.fetcher.fetch(url, max_retries=self.spec.retry.max_attempts - 1, **kwargs)

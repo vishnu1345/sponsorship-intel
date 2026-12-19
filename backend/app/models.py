@@ -1255,7 +1255,7 @@ class LeadFeedback(Base):
     score_snapshot: Mapped[dict | None] = mapped_column(JSONB)
 
 
-LLM_USAGE_PURPOSES = ("research_agent", "signals", "enrichment")
+LLM_USAGE_PURPOSES = ("research_agent", "signals", "enrichment", "recruitment")
 
 
 class LLMUsage(Base):
@@ -2130,6 +2130,7 @@ from app.evidence.taxonomy import (  # noqa: E402  (vocabulary lives with the ta
     ADAPTER_RUN_STATUSES,
     COMPENSATION_BASES,
     COMPENSATION_TYPES,
+    AVAILABILITIES,
     CREATOR_ELIGIBILITY,
     EVIDENCE_QUALITIES,
     EVIDENCE_ROLES,
@@ -2234,6 +2235,11 @@ class SponsorshipSignal(Base):
                         name="ck_sponsorship_signals_eligible_guard"),
         CheckConstraint("last_observed_at >= first_observed_at", name="ck_sponsorship_signals_seen_order"),
         CheckConstraint("summary IS NULL OR char_length(summary) <= 1000", name="ck_sponsorship_signals_summary"),
+        CheckConstraint("availability IS NULL OR " + _in_list("availability", AVAILABILITIES),
+                        name="ck_sponsorship_signals_availability"),
+        CheckConstraint("validation_failures >= 0", name="ck_sponsorship_signals_validation_failures"),
+        Index("ix_sponsorship_signals_revalidation", "next_validation_at",
+              postgresql_where=text("next_validation_at IS NOT NULL")),
         Index("ix_sponsorship_signals_brand", "brand_id"),
         Index("ix_sponsorship_signals_subject", "subject_key"),
         Index("ix_sponsorship_signals_type_class", "signal_class", "signal_type"),
@@ -2269,6 +2275,11 @@ class SponsorshipSignal(Base):
     summary: Mapped[str | None] = mapped_column(Text)
     reasons: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
     policy_version: Mapped[str] = mapped_column(Text, nullable=False)
+    # MS2 (recruitment): current availability, revalidation schedule and consecutive failed revalidations
+    availability: Mapped[str | None] = mapped_column(Text)
+    last_validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_validation_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    validation_failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     creator_eligibility: Mapped[str] = mapped_column(Text, nullable=False, server_default="not_evaluated")
     eligibility_policy_version: Mapped[str | None] = mapped_column(Text)
     is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")

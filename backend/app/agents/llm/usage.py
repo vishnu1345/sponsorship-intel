@@ -18,7 +18,7 @@ from sqlalchemy import text
 from app.agents.llm.base import LLMError, LLMRequest, LLMResponse, QuotaExhausted
 
 USAGE_LOCK_KEY = 815_004_211
-PURPOSES = ("research_agent", "signals", "enrichment")
+PURPOSES = ("research_agent", "signals", "enrichment", "recruitment")
 _RESET_TZ = ZoneInfo("America/Los_Angeles")
 
 

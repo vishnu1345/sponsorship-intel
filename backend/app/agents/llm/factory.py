@@ -63,7 +63,7 @@ class GeminiSettings(BaseSettings):
 
     def model_for(self, purpose: str) -> str:
         specific = {"research_agent": self.research_agent_gemini_model, "signals": self.signals_gemini_model,
-                    "enrichment": self.brand_enrichment_gemini_model}[purpose]
+                    "enrichment": self.brand_enrichment_gemini_model, "recruitment": ""}[purpose]
         return specific or self.gemini_model
 
     @property

@@ -24,9 +24,10 @@ class _Rules:
 
 
 class RobotsPolicy:
-    def __init__(self, fetcher: FeedFetcher, user_agent: str) -> None:
+    def __init__(self, fetcher: FeedFetcher, user_agent: str, *, strict: bool = False) -> None:
         self._fetcher = fetcher
         self._user_agent = user_agent
+        self._strict = strict
         self._cache: dict[str, _Rules] = {}
 
     def allowed(self, url: str) -> bool:
@@ -46,10 +47,13 @@ class RobotsPolicy:
         try:
             result = self._fetcher.fetch(robots_url, max_bytes=ROBOTS_MAX_BYTES, max_retries=0, accept="text/plain")
         except FetchError as err:
-            if err.http_status is not None and 400 <= err.http_status < 500:
+            if (err.http_status in (404, 410) if self._strict else
+                    err.http_status is not None and 400 <= err.http_status < 500):
                 logger.info(kv("crawl.robots.unavailable", origin=origin, status=err.http_status))
                 return _Rules(None, allow_all=True)
             logger.warning(kv("crawl.robots.unreachable", origin=origin, reason=err.message))
+            return _Rules(None, allow_all=False)
+        if self._strict and (getattr(result, "content_type", None) or "").lower().startswith("text/html"):
             return _Rules(None, allow_all=False)
         parser = RobotFileParser()
         parser.parse((result.content or b"").decode("utf-8", errors="replace").splitlines())

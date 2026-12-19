@@ -60,7 +60,7 @@ SIGNAL_VERIFICATION = ("unverified", "single_source", "corroborated", "confirmed
 EVIDENCE_QUALITIES = ("strong", "moderate", "weak")
 SIGNAL_LIFECYCLES = ("observed", "active", "expired", "withdrawn", "superseded")
 IDENTITY_STATUSES = ("resolved", "ambiguous", "unresolved")
-COMPENSATION_TYPES = ("paid", "gifted", "affiliate_commission", "revenue_share", "unspecified", "unknown")
+COMPENSATION_TYPES = ("paid", "gifted", "barter", "affiliate_commission", "revenue_share", "unspecified", "unknown")
 # How the compensation type is known. Without one of these, `paid` is never recorded.
 COMPENSATION_BASES = ("explicit_statement", "disclosure_label", "creator_reported")
 CREATOR_ELIGIBILITY = ("not_evaluated", "ineligible", "eligible")
@@ -68,7 +68,9 @@ EVIDENCE_ROLES = ("primary", "supporting", "contradicting")
 FRESHNESS_BASES = ("published", "observed_only")
 PLATFORMS = ("instagram", "youtube", "tiktok", "x", "facebook", "linkedin", "website", "other")
 RELATIONSHIP_TYPES = ("sponsorship", "gifted", "affiliate", "ambassador", "other_collaboration")
-REQUIREMENT_KEYS = ("min_followers", "platforms", "countries", "categories", "deliverables")
+REQUIREMENT_KEYS = ("min_followers", "platforms", "countries", "categories", "deliverables", "application_url")
+# MS2: how a recruitment signal can currently be taken up (NULL for signals of other kinds).
+AVAILABILITIES = ("active_campaign", "evergreen", "historical", "expired", "ambiguous", "withdrawn")
 ADAPTER_RUN_STATUSES = ("running", "success", "partial", "failed", "skipped")
 
 

@@ -50,6 +50,10 @@ services:
       - ./backend/tests:/app/tests
       - model-cache:/models
 
+  recruitment-worker:
+    volumes:
+      - ./backend/app:/app/app
+
   discovery-agent:
     volumes:
       - ./backend/app:/app/app

@@ -119,7 +119,7 @@ class FeedFetcher:
 
     def fetch(self, url: str, *, etag: str | None = None, last_modified: str | None = None,
               max_bytes: int | None = None, max_retries: int | None = None,
-              accept: str = FEED_ACCEPT) -> FetchResult:
+              accept: str = FEED_ACCEPT, before_request: Callable[[str], None] | None = None) -> FetchResult:
         headers = {"Accept": accept}
         if etag:
             headers["If-None-Match"] = etag
@@ -131,7 +131,7 @@ class FeedFetcher:
         while True:
             attempt += 1
             try:
-                result = self._attempt(url, headers, limit)
+                result = self._attempt(url, headers, limit, before_request)
                 result.attempts = attempt
                 return result
             except FetchError as err:
@@ -180,10 +180,12 @@ class FeedFetcher:
         except DnsResolutionError as exc:
             raise FetchError(str(exc), transient=True) from None
 
-    def _attempt(self, url: str, headers: dict[str, str], limit: int) -> FetchResult:
+    def _attempt(self, url: str, headers: dict[str, str], limit: int, before_request) -> FetchResult:
         current = url
         for _hop in range(self.settings.rss_max_redirects + 1):
             self._check_destination(current)
+            if before_request is not None:
+                before_request(current)
             host = urlsplit(current).hostname or ""
             self._wait_for_host(host)
             started = self._monotonic()

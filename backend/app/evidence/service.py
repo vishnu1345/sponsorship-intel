@@ -111,13 +111,14 @@ def ingest_evidence(s: Session, d: EvidenceDraft, *, settings: EvidenceSettings 
     origin = None
     if d.derived_from:
         origin = s.scalar(select(EvidenceRecord.id).where(EvidenceRecord.source_type == d.derived_from[0],
-                                                          EvidenceRecord.identity_key == d.derived_from[1]))
+                                                          EvidenceRecord.identity_key == d.derived_from[1],
+                                                          EvidenceRecord.is_synthetic == d.is_synthetic))
         if origin:
             root = s.scalar(select(EvidenceRecord.origin_evidence_id).where(EvidenceRecord.id == origin))
             origin = root or origin
     if origin is None:
         origin = corr.find_origin(s, fingerprint=fingerprint, near=near, max_distance=settings.evidence_near_duplicate_distance,
-                                  exclude_identity=(d.source_type, identity), now=now)
+                                  exclude_identity=(d.source_type, identity), now=now, is_synthetic=d.is_synthetic)
 
     values = {
         "id": uuid.uuid4(), "source_type": d.source_type, "source_id": d.source_id, "adapter_key": d.adapter_key,
@@ -184,6 +185,7 @@ class SignalDraft:
     platform: str | None = None
     compensation_type: str = "unknown"
     compensation_basis: str | None = None
+    compensation_quote: str | None = None
     effective_at: datetime | None = None
     expires_at: datetime | None = None
     requirements: dict[str, Any] | None = None
@@ -205,6 +207,9 @@ def _valid_requirements(req: dict[str, Any] | None) -> dict[str, Any]:
             continue
         if k == "min_followers" and isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 1_000_000_000:
             out[k] = v
+        elif k == "application_url":
+            if isinstance(v, str) and v.startswith("https://") and len(v) <= 600 and not any(c.isspace() for c in v):
+                out[k] = v
         elif k != "min_followers" and isinstance(v, list) and v and all(isinstance(i, str) and 0 < len(i) <= 80 for i in v):
             out[k] = v[:10]
     return out
@@ -239,6 +244,9 @@ def record_signal(s: Session, d: SignalDraft, *, settings: EvidenceSettings | No
             raise ValueError("brand is unknown, inactive or merged")
         res = Resolution("resolved", brand.id, (brand.id,), tuple(d.identity_basis) or ("caller_resolved",),
                          subject_key_for(brand.name, None))
+    elif "agency_publisher_is_not_campaign_brand" in reasons:
+        res = Resolution("unresolved", basis=("agency_publisher_is_not_campaign_brand",),
+                         subject_key=subject_key_for(d.subject_name, domain))
     else:
         res = resolve_brand(s, d.subject_name, domain=domain, country=d.country, categories=d.categories)
     subject_key = f"brand:{res.brand_id}" if res.status == "resolved" else res.subject_key
@@ -289,12 +297,18 @@ def record_signal(s: Session, d: SignalDraft, *, settings: EvidenceSettings | No
     # requirements only with a verbatim quote from the linked evidence
     req = _valid_requirements(d.requirements)
     if req:
-        if d.requirements_quote and any(quote_in_text(d.requirements_quote, e.observed_text) for e in ev_rows.values()):
-            sig.requirements = {**sig.requirements, **req, "_quote": d.requirements_quote.strip()[:600]}
+        parts = [p.strip() for p in (d.requirements_quote or "").split(" || ") if p.strip()][:4]
+        if parts and all(any(quote_in_text(p, e.observed_text) for e in ev_rows.values()) for p in parts):
+            sig.requirements = {**sig.requirements, **req, "_quote": " || ".join(parts)[:900]}
         else:
             reasons.append("requirements_unsupported_dropped")
 
-    _apply_compensation(sig, d, links, reasons)
+    if d.compensation_quote is not None and not any(
+        quote_in_text(d.compensation_quote, evidence.observed_text) for evidence in ev_rows.values()
+    ):
+        reasons.append("compensation_quote_not_verbatim")
+    else:
+        _apply_compensation(sig, d, links, reasons)
     recompute_signal(s, sig, settings=settings, now=now)
     sig.reasons = sorted(set(sig.reasons) | set(reasons))
     s.flush()
@@ -348,7 +362,8 @@ def recompute_signal(s: Session, sig: SponsorshipSignal, *, settings: EvidenceSe
     if sig.lifecycle in ("observed", "active"):
         if sig.expires_at and sig.expires_at <= now:
             sig.lifecycle = "expired"
-        elif sig.lifecycle == "observed" and groups and sig.evidence_quality != "weak":
+        elif (sig.lifecycle == "observed" and groups and sig.evidence_quality != "weak"
+              and sig.availability in (None, "active_campaign", "evergreen")):  # MS2: ambiguous availability stays observed
             sig.lifecycle = "active"
     return sig
 
@@ -379,11 +394,16 @@ def confirm_signal(s: Session, signal_id: uuid.UUID, actor: str) -> SponsorshipS
     return sig
 
 
-def refresh_lifecycles(s: Session, *, now: datetime | None = None) -> int:
+def refresh_lifecycles(s: Session, *, now: datetime | None = None, recruitment_synthetic: bool | None = None) -> int:
     """Expire signals whose explicit deadline passed. Returns the number changed."""
-    res = s.execute(text("""UPDATE sponsorship_signals SET lifecycle = 'expired', updated_at = now()
-                            WHERE lifecycle IN ('observed', 'active') AND expires_at IS NOT NULL AND expires_at <= :n"""),
-                    {"n": now or _now()})
+    res = s.execute(text("""UPDATE sponsorship_signals SET lifecycle = 'expired', updated_at = now(),
+                                availability = CASE WHEN availability IN ('active_campaign', 'ambiguous') THEN 'expired'
+                                                    ELSE availability END,
+                                next_validation_at = CASE WHEN availability IS NOT NULL THEN NULL ELSE next_validation_at END
+                            WHERE lifecycle IN ('observed', 'active') AND expires_at IS NOT NULL AND expires_at <= :n
+                              AND (CAST(:synthetic AS boolean) IS NULL OR
+                                   (availability IS NOT NULL AND is_synthetic = :synthetic))"""),
+                    {"n": now or _now(), "synthetic": recruitment_synthetic})
     return res.rowcount or 0
 
 
@@ -396,6 +416,8 @@ def reresolve_open_signals(s: Session, *, limit: int = 100, settings: EvidenceSe
                                                      SponsorshipSignal.lifecycle != "superseded")
                      .order_by(SponsorshipSignal.updated_at).limit(limit).with_for_update(skip_locked=True)).all()
     for sig in rows:
+        if "agency_publisher_is_not_campaign_brand" in sig.reasons:
+            continue
         out["checked"] += 1
         res = resolve_brand(s, sig.subject_name, domain=sig.subject_domain)
         if res.status != "resolved":

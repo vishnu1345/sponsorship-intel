@@ -291,3 +291,12 @@ sponsorship-intel/
 ```
 
 
+
+### Recruitment worker (MS2)
+
+The optional Compose `recruitment` profile runs the MS1 adapter runner against the existing search cache, safe-fetch
+gateway and evidence store. The `RECRUITMENT_*` settings in `.env.example` control geography, query coverage,
+search, fetch and wall-clock budgets, revalidation, polling interval and optional Gemini use. Both
+`EVIDENCE_ADAPTERS_ENABLED` and the `recruitment_discovery` database flag must be enabled before external work.
+The provider uses the existing `SEARCH_*`, `SEARXNG_BASE_URL` and `GEMINI_*` variables. See
+[MS2 operations](phases/phase-ms2-recruitment.md).

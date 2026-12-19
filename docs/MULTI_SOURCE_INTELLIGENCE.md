@@ -2,8 +2,8 @@
 
 Milestone goal: grow from news-centric discovery into an engine that learns sponsorship intent from many source types
 (direct creator recruitment, YouTube, Instagram, ads, affiliate programs, brand site changes, agencies, hiring,
-e-commerce, history, creator-reported outcomes) **without** replacing what already works. Phase 1 (MS1, delivered) is the
-shared foundation; the other phases only add source adapters and ranking on top of it. Schema/rules/ops detail of MS1:
+e-commerce, history, creator-reported outcomes) **without** replacing what already works. MS1 is the shared foundation.
+[MS2](phases/phase-ms2-recruitment.md) adds public direct recruitment discovery for internal review. Schema/rules/ops detail of MS1:
 [phases/phase-ms1-unified-evidence.md](phases/phase-ms1-unified-evidence.md).
 
 ## 1. Architecture audit (what exists, what was reused)
@@ -51,11 +51,11 @@ independent publishers/origins only; (5) nothing reaches creators until a valida
    (regression-tested: legacy tables and leads are byte-identical before/after a mirror cycle).
 4. Later phases switch individual signal types to creator-visible only through a validated eligibility policy.
 
-## 4. Roadmap (not started; each phase is its own scope confirmation)
+## 4. Roadmap
 
 | Phase | Scope | Builds on MS1 | Open questions to settle first |
 |-------|-------|---------------|--------------------------------|
-| 2 Direct recruitment discovery | Brand "work with creators / ambassador / affiliate" pages, creator-program forms | Adapter + robots-safe gateway, `direct_creator_recruitment`, requirements-with-quote | Which seed pages; eligibility policy for first creator-visible type |
+| 2 Direct recruitment discovery | Brand and agency recruitment, ambassador programs and application links | Opt-in adapter, public pages via the safe-fetch gateway, quoted requirements and revalidation | Validate coverage and approve a creator-facing policy before publication |
 | 3 YouTube mining | Public video titles/descriptions with disclosure labels (#ad, paid promotion) | `disclosed_sponsorship`, observed creators/relationships, `creator_report`-style evidence | Official YouTube Data API only (quota!) vs none; no scraping |
 | 4 Reverse sponsorship discovery | Start from creator posts to find brands (disclosure → brand) | `resolve_brand`, relationships, ambiguous-candidate queue | Handle→brand false positives; consent/PII boundary |
 | 5 Website monitoring | Change detection on brand pages (new creator/affiliate page) | `revision` + fingerprint history, `freshness`, first-party grading | Politeness budgets per host |

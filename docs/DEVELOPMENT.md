@@ -92,6 +92,9 @@ docker compose exec backend python -m app.evidence status
 docker compose exec backend python -m app.evidence mirror --batches 5
 docker compose exec backend python -m app.evidence open-identities
 docker compose exec backend pytest -v tests/test_evidence.py tests/test_evidence_legacy.py
+# MS2 recruitment, opt-in. See phase-ms2-recruitment for provider and adapter switches.
+docker compose --profile recruitment run --rm --no-deps recruitment-worker python -m app.recruitment plan
+docker compose exec backend pytest -q tests/test_recruitment.py
 docker compose exec article-processor python -m app.signals status
 docker compose exec article-processor python -m app.signals signals --type product_launch --limit 20
 docker compose exec article-processor python -m app.signals events --status candidate
