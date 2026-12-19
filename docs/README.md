@@ -30,6 +30,7 @@
 | phases/phase-ms1-unified-evidence.md | Unified evidence, signal taxonomy, identity resolution, corroboration, relationships, adapter framework, news mirror |
 | phases/phase-ms4-reverse.md | Governed public collaboration evidence, graph traversal, similarity, candidate ranking, real and synthetic evaluation |
 | phases/phase-ms5-website-monitor.md | Official brand monitoring targets, bounded conditional crawler, snapshots, changes, lifecycle and local experiment |
+| phases/phase-ms6-partnerships.md | Affiliate and agency source feasibility, programs, historical cases, quoted terms, lifecycle and live evaluation |
 | FEEDBACK_LEARNING.md | How feedback could support offline evaluation / tuning later (design notes only) |
 | phases/phase-12-pitch-drafts.md | On-demand pitch drafts: local LLM + template fallback, editing, revisions |
 

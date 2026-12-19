@@ -50,6 +50,11 @@ services:
       - ./backend/tests:/app/tests
       - model-cache:/models
 
+  partnership-worker:
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/alembic:/app/alembic
+
   monitor-worker:
     volumes:
       - ./backend/app:/app/app

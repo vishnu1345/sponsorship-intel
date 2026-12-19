@@ -2549,3 +2549,35 @@ class MonitorChange(Base):
     previous_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     signal_topic: Mapped[str | None] = mapped_column(Text)
+
+
+class PartnershipObservation(Base):
+    """MS6 source-specific program/case terms for an evidence revision and a shared MS1 claim."""
+    __tablename__ = "partnership_observations"
+    __table_args__ = (
+        ForeignKeyConstraint(["signal_id", "evidence_id"], ["signal_evidence.signal_id", "signal_evidence.evidence_id"],
+                             ondelete="CASCADE", name="fk_partnership_signal_evidence"),
+        ForeignKeyConstraint(["relationship_id", "evidence_id"], ["relationship_evidence.relationship_id", "relationship_evidence.evidence_id"],
+                             ondelete="CASCADE", name="fk_partnership_relationship_evidence"),
+        CheckConstraint("revision >= 1", name="ck_partnership_revision"),
+        CheckConstraint("publisher_kind IN ('brand','network','agency')", name="ck_partnership_publisher_kind"),
+        CheckConstraint("kind IN ('program','case')", name="ck_partnership_kind"),
+        CheckConstraint("compensation_model IN ('affiliate_commission','referral_reward','gifted','barter','fixed_fee','paid_unspecified','hybrid','unspecified')", name="ck_partnership_compensation"),
+        CheckConstraint(_in_list("availability", AVAILABILITIES), name="ck_partnership_availability"),
+        Index("ix_partnership_signal", "signal_id"),
+        Index("ix_partnership_application", "application_url"),
+    )
+    evidence_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    signal_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    publisher_kind: Mapped[str] = mapped_column(Text, nullable=False)
+    publisher_name: Mapped[str] = mapped_column(Text, nullable=False)
+    program_type: Mapped[str] = mapped_column(Text, nullable=False)
+    program_name: Mapped[str] = mapped_column(Text, nullable=False)
+    brand_name: Mapped[str | None] = mapped_column(Text)
+    application_url: Mapped[str | None] = mapped_column(Text)
+    availability: Mapped[str] = mapped_column(Text, nullable=False)
+    compensation_model: Mapped[str] = mapped_column(Text, nullable=False)
+    details: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    relationship_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))

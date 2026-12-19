@@ -181,6 +181,10 @@ Copy `.env.example` → `.env` (git-ignored). Compose refuses to start if the DB
 | `REVERSE_SEARCHES` / `REVERSE_FETCHES` / `REVERSE_GEMINI_CALLS` | reverse-worker | `2` / `8` / `0` | Per-run search, HTTP attempts (including robots/redirects) and optional free-tier follow-up veto limits. |
 | `REVERSE_POOL` / `REVERSE_MIN_SIMILARITY` / `REVERSE_SIMILARITY_WEIGHTS` | reverse-worker | `100` / `0.58` / documented defaults | Bounded similar-creator traversal and versioned heuristic weighting. Optional JSON weights must sum to one. |
 | `REVERSE_RUNTIME_SECONDS` / `REVERSE_INTERVAL_SECONDS` | reverse-worker | `120` / `21600` | Leased adapter runtime and worker polling interval. |
+| `PARTNERSHIP_SOURCES` | partnership-worker | `{}` | Reviewed exact host, publisher kind/name, public path prefixes and optional seed URLs. |
+| `PARTNERSHIP_FETCHES` / `PARTNERSHIP_DAILY_FETCHES` / `PARTNERSHIP_DOMAIN_FETCHES` | partnership-worker | `24` / `120` / `8` | Metered HTTP attempt caps per run, day and domain. |
+| `PARTNERSHIP_SEARCHES` / `PARTNERSHIP_GEMINI_CALLS` | partnership-worker | `2` / `0` | Bounded site-restricted demand-label search and optional metered ambiguity veto. |
+| `PARTNERSHIP_RUNTIME_SECONDS` / `PARTNERSHIP_INTERVAL_SECONDS` / `PARTNERSHIP_RECHECK_DAYS` | partnership-worker | `240` / `21600` / `14` | Run timeout, worker tick, successful-page revalidation. |
 | `EVIDENCE_NEAR_DUPLICATE_DISTANCE` / `EVIDENCE_FRESH_DAYS` / `EVIDENCE_RECENT_DAYS` / `ADAPTER_LEASE_SECONDS` | evidence layer | `6` / `14` / `60` / `900` | Max simhash Hamming distance for a copy (heuristic), freshness bands, adapter lease. |
 | `SIGNALS_LLM_PROVIDER` / `SIGNALS_LLM_MAX_CALLS` / `SIGNALS_LLM_TIMEOUT_SECONDS` / `SIGNALS_LLM_MAX_ATTEMPTS` / `SIGNALS_LLM_NUM_CTX` | article-processor | `off` (Compose: `ollama`) / `3` / `90` / `2` / `2048` | Local LLM only for uncertain pairs; validated, verbatim-quote, cached. |
 | `SIGNALS_TRIGGER_RESCORE` | article-processor | `true` | Queue one `rescore` job when the accepted event set changes. |
@@ -223,6 +227,7 @@ sponsorship-intel/
 │   │   ├── crawler/           # RSS pipeline: config, netsafe, fetch, robots, parse, normalize, store, service
 │   │   ├── evidence/          # MS1 unified evidence, signal taxonomy, identity resolution, corroboration, adapters, legacy mirror
 │   │   ├── monitor/           # MS5 official website discovery, conditional snapshots, change signals and operator worker
+│   │   ├── partnerships/      # MS6 governed public programs, agency cases, source-specific terms and worker
 │   │   ├── reverse/           # MS4 source grants, attributed relationships, graph ranking, internal CLI and worker
 │   │   ├── processing/        # article processing: config, embeddings, entities, duplicates, events, service
 │   │   ├── niches.py          # niche taxonomy rules (slugs, cycles, curated brand links)
@@ -328,3 +333,8 @@ The optional `reverse` Compose profile runs `python -m app.reverse worker`. It s
 ### Official website monitor worker (MS5)
 
 The optional `monitor` Compose profile runs `python -m app.monitor worker`. The existing adapter lease, gateway and PostgreSQL registry govern each request. The `monitor_pages` and `monitor_changes` tables carry a bounded snapshot and revision history, validators, scheduled due dates and change evidence. The adapter writes internal MS1 signals only for explicit newly observed changes, uses reviewed domain and optional path grants, and shares the existing Gemini free-tier meter when enabled. See [MS5 monitoring and local trial](phases/phase-ms5-website-monitor.md).
+
+
+### Public partnership worker (MS6)
+
+The optional `partnerships` Compose profile runs `python -m app.partnerships worker`. It uses the MS1 lease, runner, safe-fetch gateway, brand resolution and revisioned evidence, MS2 lifecycle, MS4 relationship ingestion and MS5 target URLs. PostgreSQL `partnership_observations` retains revision-scoped source terms and optional relationship support on shared signals. The adapter and explicit public publisher/path grants gate retrieval. Account APIs stay disabled pending verified permission. Manual and scheduled runs perform bounded revalidation and removal, and results remain internal. See [MS6 source feasibility, operation and evaluation](phases/phase-ms6-partnerships.md).

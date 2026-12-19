@@ -3,7 +3,7 @@
 Milestone goal: grow from news-centric discovery into an engine that learns sponsorship intent from many source types
 (direct creator recruitment, YouTube, Instagram, ads, affiliate programs, brand site changes, agencies, hiring,
 e-commerce, history, creator-reported outcomes) **without** replacing what already works. MS1 is the shared foundation.
-[MS2](phases/phase-ms2-recruitment.md) adds public direct recruitment discovery, [MS3](phases/phase-ms3-youtube.md) adds gated YouTube evidence, and [MS4](phases/phase-ms4-reverse.md) adds internal reverse discovery from governed public collaboration reports. [MS5](phases/phase-ms5-website-monitor.md) adds official website monitoring with conditional baselines and meaningful change detection. Schema/rules/ops detail of MS1:
+[MS2](phases/phase-ms2-recruitment.md) adds public direct recruitment discovery, [MS3](phases/phase-ms3-youtube.md) adds gated YouTube evidence, and [MS4](phases/phase-ms4-reverse.md) adds internal reverse discovery from governed public collaboration reports. [MS5](phases/phase-ms5-website-monitor.md) adds official website monitoring with conditional baselines and meaningful change detection. [MS6](phases/phase-ms6-partnerships.md) adds governed public affiliate, ambassador and agency intelligence with source-specific terms and historical case evidence. Schema/rules/ops detail of MS1:
 [phases/phase-ms1-unified-evidence.md](phases/phase-ms1-unified-evidence.md).
 
 ## 1. Architecture audit (what exists, what was reused)
@@ -59,7 +59,7 @@ independent publishers/origins only; (5) nothing reaches creators until a valida
 | 3 YouTube mining | [Official API metadata and disclosure evidence](phases/phase-ms3-youtube.md) | Opt-in leased adapter, dated video evidence, internal relationships and quota counters | Validate findings with an approved API project before live use |
 | 4 Reverse sponsorship discovery | [Internal creator-to-brand graph and ranking](phases/phase-ms4-reverse.md), implemented | `resolve_brand`, revision-scoped relationship evidence, pgvector niche similarity | Real trial yielded no attributable platform creators; wider approved source coverage and validation required |
 | 5 Website monitoring | [Official brand website baselines and meaningful changes](phases/phase-ms5-website-monitor.md), implemented | `revision` + normalized snapshots, conditional safe fetch, MS2 recruitment lifecycle | Source permissions, broader coverage and long-duration real change validation |
-| 6 Affiliate / agency discovery | Public affiliate-network listings, agency rosters | `affiliate_partnership`, `agency_recruitment`, `brand_discovery` candidates | Network terms of use |
+| 6 Affiliate / agency discovery **implemented** | Reviewed public brand programs and agency case/recruitment pages | `affiliate_partnership`, `ambassador_program`, `agency_recruitment`, historical relationship observations | Reviewed path grants, robots, account/API approval required separately |
 | 7 E-commerce / hiring | Marketplace/job listings as indirect indicators | `influencer_marketing_hiring`, `indirect_indicator` class | Classifying roles reliably |
 | 8 Meta / Instagram intelligence | Official Meta APIs (Ad Library, Graph) with verified data | adapter with credentials, `access=official_api`, quotas | Meta app review; no scraping; data-use terms |
 | 9 Historical prediction | Seasonality / recurrence from collaboration history | relationships timeline, `topic_key`, freshness | Enough real history; evaluation protocol |

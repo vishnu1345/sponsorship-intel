@@ -9,9 +9,8 @@ from app.reverse.ingest import reconcile
 from app.reverse.policy import KEY, MAX_AGE, RECHECK
 
 
-def reserve_search(s, now, cap=16):
+def reserve_search(s, now, cap=16, *, key="reverse_search_daily"):
     """Reserve each upstream search before I/O. Failed attempts count; no query text is retained."""
-    key = "reverse_search_daily"
     s.execute(insert(PipelineState).values(key=key).on_conflict_do_nothing())
     state = s.get(PipelineState, key, with_for_update=True)
     day = now.astimezone(UTC).date().isoformat()

@@ -70,6 +70,7 @@ class EvidenceDraft:
     is_synthetic: bool = False
     article_id: uuid.UUID | None = None
     derived_from: tuple[str, str] | None = None   # (source_type, identity_key) of the evidence this copies
+    preserve_symbols: bool = False                # revision-sensitive compensation/currency evidence
 
 
 @dataclass
@@ -105,7 +106,8 @@ def ingest_evidence(s: Session, d: EvidenceDraft, *, settings: EvidenceSettings 
     if d.published_at and d.published_at.tzinfo is None:
         raise ValueError("published_at must be timezone-aware")
     publisher = (domain_of(url) if url else None) or d.publisher_key or d.adapter_key
-    fingerprint = content_fingerprint(title, text_)
+    fingerprint = (hashlib.sha256(" ".join(f"{title or ''} {text_}".split()).encode()).hexdigest()
+                   if d.preserve_symbols else content_fingerprint(title, text_))
     near = simhash64(f"{title or ''} {text_}")
 
     origin = None
@@ -412,8 +414,10 @@ def reresolve_open_signals(s: Session, *, limit: int = 100, settings: EvidenceSe
     takes the resolved dedup key; if that key already exists its evidence is merged into it and the old row is marked
     `superseded`. Ambiguous/unresolved outcomes are left exactly as they were."""
     out = {"checked": 0, "resolved": 0, "merged": 0}
+    # MS6 re-resolves on revision reconciliation so its source-specific and shared evidence links move together.
     rows = s.scalars(select(SponsorshipSignal).where(SponsorshipSignal.identity_status != "resolved",
-                                                     SponsorshipSignal.lifecycle != "superseded")
+                                                     SponsorshipSignal.lifecycle != "superseded",
+                                                     ~SponsorshipSignal.topic_key.startswith("ms6:"))
                      .order_by(SponsorshipSignal.updated_at).limit(limit).with_for_update(skip_locked=True)).all()
     for sig in rows:
         if "agency_publisher_is_not_campaign_brand" in sig.reasons:
