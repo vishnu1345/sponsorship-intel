@@ -1,0 +1,24 @@
+# Private pilot HTTPS entry point (Let's Encrypt via HTTP-01; PILOT_DOMAIN must resolve to this host).
+# Only the Next.js frontend is exposed; it proxies same-origin /api/* to the backend on the internal network.
+{
+	email {$ACME_EMAIL}
+}
+
+{$PILOT_DOMAIN} {
+	encode gzip
+
+	# Defence in depth: admin/internal APIs and API docs are never served publicly during the pilot
+	# (the admin API key is unset and no pilot account is an admin, so these would answer 401/403/503 anyway).
+	@internal path /api/admin /api/admin/* /api/sources /api/sources/* /api/discovery/* /api/agent-runs /api/agent-runs/* /api/docs /api/docs/* /api/redoc /api/openapi.json
+	respond @internal 404
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	reverse_proxy frontend:3000
+}

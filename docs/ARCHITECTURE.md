@@ -143,6 +143,8 @@ Copy `.env.example` → `.env` (git-ignored). Compose refuses to start if the DB
 | `SMTP_HOST` / `SMTP_PORT` | digest-worker | empty / `1025` | Required for `smtp`. Dev: `mailpit` / `1025`. |
 | `SMTP_USERNAME` / `SMTP_PASSWORD` | digest-worker | empty | Optional auth (secret; never logged). |
 | `SMTP_STARTTLS` / `SMTP_USE_SSL` / `SMTP_TIMEOUT_SECONDS` | digest-worker | `false` / `false` / `15` | STARTTLS and SSL are mutually exclusive. |
+| `PILOT_ALLOWED_EMAILS` | backend, digest-worker | empty | Private pilot: when set, only these addresses can sign up or log in (marked `users.is_pilot`), and email is sent only to them (`recipient_not_allowed` otherwise). Synthetic accounts are never emailed. See PILOT.md. |
+| `DIGEST_EMPTY_STATUS_EMAIL` | digest-worker | `false` | Pilot accounts get a "no new opportunities today" email when nothing qualifies (zero-item digest; no in-app notice, no cooldown). |
 | `MAILPIT_UI_HOST_PORT` | compose override | `8025` | Dev-only Mailpit inbox on 127.0.0.1. |
 | `NOTIFICATIONS_RATE_LIMIT_MAX` / `NOTIFICATIONS_RATE_LIMIT_WINDOW_SECONDS` | backend | `120` / `60` | Notification/digest API per user; `0` disables. |
 | `E2E_BACKEND_HOST_PORT` / `E2E_FRONTEND_HOST_PORT` | compose (profile `e2e`) | `8100` / `3100` | Synthetic research e2e stack (`<POSTGRES_DB>_e2e_test`). |

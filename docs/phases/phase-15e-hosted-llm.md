@@ -227,10 +227,39 @@ Changes (migration `0019`, `app/agents/routing.py`):
   single-source candidate becomes `accepted` (`corroborated`) and gets a creator lead after an agent-routed
   second-publisher article.
 
+## Corroboration is decided by event grouping (migration `0020`)
+The submission check (another publisher and domain, within the time window) only decides whether a finding is
+*routed*. Whether it corroborates the **same commercial event** is decided afterwards by the existing grouping and
+deduplication. `routing.confirm_corroborations` runs every research-worker cycle; it is database-only, with no
+LLM or fetch.
+- The candidate records the investigated event (`discovery_candidates.event_id`).
+- **corroborated**: a cited article joined that event (`event_articles`, via embedding grouping or the duplicate
+  rules) and is a different story from every other member. Stories are compared by Phase 6 duplicate links and
+  content hash, the same story keys eligibility counts, and the article must come from another publisher. The
+  research task then becomes `succeeded` with `result.agent.corroboration = corroborated`.
+- **not_corroborated**: the coverage was grouped into a different event of the brand, is a copy of the event's
+  story or from the same publisher, was never stored (undated / outside the window), or was not grouped within 48 h.
+- Until then a corroboration task finishes as its deterministic outcome with `corroboration: pending`. Discovery
+  tasks still succeed when routed.
+- Tests: `test_corroboration_is_confirmed_only_when_grouping_adds_an_independent_story_to_the_event` and the
+  not-corroborated cases (different event, syndicated copy, bounded wait).
+
+## Bounded reprocessing with the improved extraction (2026-12-19)
+`python -m app.workers.article_processor --once --reprocess-stale --since-days 14 --limit 300 --unlinked-only`
+re-queues only recent articles with no brand link, newest first. It ran once on the development data with
+`SIGNALS_LLM_PROVIDER=off` and enrichment LLM off (0 Gemini calls):
+- 296 re-queued, 297 processed, 0 failed.
+- The commercial-possessive rule recovered "Lifestyle" (Lifestyle's latest sale campaign). It also recovered
+  "FabriCare" (FabriCare's new campaign), a case the rule was not written for.
+- 15A registered both: FabriCare `website_verified`, Lifestyle `provisional`. Relink added 2 links and signals
+  created 2 candidate marketing-campaign events.
+
 ## Limitations
-- Usefulness checks are structural (another publisher, not yet linked, within the time window). Whether the cited
-  coverage is about the *same announcement* is left to event clustering and eligibility, which kept the WhatsApp
-  finding out of the SIM-binding event. A routed finding therefore may not corroborate anything in the end.
+- Usefulness checks at submission are structural. The same-event decision depends on embedding grouping within
+  `EVENT_WINDOW_HOURS`, so a genuinely corroborating story that grouping misses is `not_corroborated` after 48 h.
+- Website verification can attach the wrong same-named company. In development, "PRP Group" (Indian PR consultancy)
+  was verified against an Indonesian manufacturer's site and "QUEO" against a Colombian firm. Treat
+  `website_verified` as "a site with that name answered", not identity proof.
 - Free-tier quotas are per Google Cloud project and are not published per model in the docs. The local limits are
   conservative guesses: tune them to the limits AI Studio shows.
 - Rate-limit messages from the provider are classified by text ("per day"/"daily"/`quota_exceeded`). An

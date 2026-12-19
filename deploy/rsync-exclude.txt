@@ -1,0 +1,13 @@
+# Never copied to the pilot VM (deploy/.env.pilot is copied separately with scp).
+.git/
+.env
+.env.*
+**/node_modules/
+**/.next/
+**/__pycache__/
+**/.pytest_cache/
+**/.venv/
+frontend/test-results/
+frontend/playwright-report/
+*.log
+.DS_Store

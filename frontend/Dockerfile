@@ -16,3 +16,17 @@ COPY --chown=node:node . .
 RUN mkdir -p .next
 EXPOSE 3000
 CMD ["npm", "run", "dev"]
+
+# ---- build / prod: `next build` + `next start` (private pilot / production) --
+# BACKEND_URL is baked into the rewrite at build time (see next.config.ts).
+FROM deps AS build
+ENV NEXT_TELEMETRY_DISABLED=1
+ARG BACKEND_URL=http://backend:8000
+ENV BACKEND_URL=${BACKEND_URL}
+COPY --chown=node:node . .
+RUN npm run build
+
+FROM build AS prod
+ENV NODE_ENV=production
+EXPOSE 3000
+CMD ["npm", "run", "start", "--", "--hostname", "0.0.0.0"]

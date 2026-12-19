@@ -1,0 +1,66 @@
+# Private pilot overlay (production images, HTTPS, log rotation). Use ONLY with deploy/pilot.sh, which runs:
+#   docker compose -f docker-compose.yml -f docker-compose.pilot.yml \
+#     --env-file .env.pilot --env-file config/cloud-intelligence.env --env-file config/pilot.env ...
+# (the dev docker-compose.override.yml is not loaded). Postgres, backend, frontend and searxng stay bound to
+# 127.0.0.1 / the internal network as in docker-compose.yml; only Caddy publishes ports 80/443.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    logging: *logging
+  backend:
+    build:
+      target: runtime
+    logging: *logging
+  rss-worker:
+    build:
+      target: runtime
+    logging: *logging
+  matching-worker:
+    build:
+      target: runtime
+    logging: *logging
+  digest-worker:
+    build:
+      target: runtime
+    logging: *logging
+  research-worker:
+    build:
+      target: runtime
+    logging: *logging
+  article-processor:
+    logging: *logging
+  searxng:
+    logging: *logging
+  frontend:
+    build:
+      target: prod
+      args:
+        BACKEND_URL: http://backend:8000
+    logging: *logging
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      PILOT_DOMAIN: ${PILOT_DOMAIN:?set PILOT_DOMAIN in .env.pilot}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env.pilot}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      frontend:
+        condition: service_healthy
+    logging: *logging
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  caddy-config:

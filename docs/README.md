@@ -7,6 +7,7 @@
 | [SECURITY.md](SECURITY.md) | Auth, cookies/JWT, CSRF, tenant isolation, rate limits, dev-only limitations |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Commands, running tests, CI, troubleshooting |
 | [LIMITATIONS.md](LIMITATIONS.md) | Known gaps per area |
+| [PILOT.md](PILOT.md) | Private 72-hour pilot: hosting, HTTPS, email, deploy, operations runbook, shutdown |
 | phases/phase-03-onboarding.md | Creator profile, categories, terms, onboarding flow |
 | phases/phase-04-registry.md | Brand/source registry, normalization, admin key, seed |
 | phases/phase-05-rss-crawler.md | RSS worker, fetcher, SSRF guard, articles schema |
