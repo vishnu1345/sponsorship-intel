@@ -106,6 +106,12 @@ docker compose --env-file .env --env-file config/full-intelligence.env run --rm 
 docker compose exec backend python -m app.admin_cli mark-synthetic --email x@example.com   # also unmark-synthetic, list-synthetic (audited)
 docker compose exec matching-worker sh -c 'cd /app && python -m app.evaluation.quality --embeddings http://article-processor:8001 --thresholds 35,40,45,50,55'
 docker compose exec backend pytest -q tests/test_phase15d.py
+# Hosted LLM (see phase-15e): Gemini free tier for public research/classification/enrichment, no Ollama.
+#   GEMINI_API_KEY goes in .env only (edit the file; never paste it into commands).
+docker compose --env-file .env --env-file config/cloud-intelligence.env build research-worker article-processor
+docker compose --env-file .env --env-file config/cloud-intelligence.env up -d
+docker compose --env-file .env --env-file config/cloud-intelligence.env exec research-worker python -m app.agents.llm.gemini_check [--list]
+docker compose exec backend pytest -q tests/test_gemini.py   # mocked HTTP only
 
 # Discovery agent (see "Phase 7"; manual only)
 docker compose --profile llm up -d ollama && docker compose exec ollama ollama pull qwen3:1.7b

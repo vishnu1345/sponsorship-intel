@@ -128,4 +128,4 @@ _Moved verbatim from the former CLAUDE.md._
   - Inferred industries/niches (rules or local LLM) can be wrong and are labelled `inferred`; nothing is verified by them.
   - Same-name different organizations are kept apart only when the registry or rules see a conflict; ambiguous names wait
     for an admin decision (no automatic merge).
-
+- **Hosted LLM (Phase 15E, phase-15e):** Gemini free-tier quotas are per project and unpublished per model; local limits (`GEMINI_DAILY_*`) are conservative defaults to tune. Free-tier prompts may be used by Google, so only public data is sent (enforced by caller choice + outbound guard, not by a full DLP). Daily-quota 429s are recognised by message text; pacing is per process. Live quality vs. deterministic research is reported in phase-15e once a key is configured.

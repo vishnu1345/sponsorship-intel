@@ -170,6 +170,12 @@ Copy `.env.example` → `.env` (git-ignored). Compose refuses to start if the DB
 | `SIGNALS_MAX_ATTEMPTS` / `SIGNALS_RETRY_BACKOFF_SECONDS` / `SIGNALS_REEVALUATE_HOURS` | article-processor | `5` / `300` / `12` | Per-pair retries; periodic re-check of accepted events (expiry, staleness). |
 | `SIGNALS_LLM_PROVIDER` / `SIGNALS_LLM_MAX_CALLS` / `SIGNALS_LLM_TIMEOUT_SECONDS` / `SIGNALS_LLM_MAX_ATTEMPTS` / `SIGNALS_LLM_NUM_CTX` | article-processor | `off` (Compose: `ollama`) / `3` / `90` / `2` / `2048` | Local LLM only for uncertain pairs; validated, verbatim-quote, cached. |
 | `SIGNALS_TRIGGER_RESCORE` | article-processor | `true` | Queue one `rescore` job when the accepted event set changes. |
+| `SIGNALS_LLM_PROVIDER` / `BRAND_ENRICHMENT_LLM_PROVIDER` / `RESEARCH_AGENT_PROVIDER` = `gemini` | article-processor / research-worker | — | Phase 15E hosted free tier, public data only (phase-15e). Pitches cannot use it. |
+| `GEMINI_API_KEY` | article-processor, research-worker | empty | **Secret**, `.env` only; sent only as the `x-goog-api-key` header. Empty → hosted purposes stay deterministic. |
+| `GEMINI_MODEL` / `RESEARCH_AGENT_GEMINI_MODEL` / `SIGNALS_GEMINI_MODEL` / `BRAND_ENRICHMENT_GEMINI_MODEL` | same | empty (cloud config: `gemini-3.5-flash-lite`, agent `gemini-3.6-flash`) | Per-purpose model ids; verify with `python -m app.agents.llm.gemini_check --list`. |
+| `GEMINI_THINKING_LEVEL` / `GEMINI_MIN_OUTPUT_TOKENS` / `GEMINI_TIMEOUT_SECONDS` / `GEMINI_MIN_INTERVAL_SECONDS` | same | empty / `256` / `60` / `6` | Thinking tokens count toward the output limit; pacing per process. |
+| `GEMINI_DAILY_REQUEST_LIMIT` / `GEMINI_DAILY_TOKEN_LIMIT` / `GEMINI_PURPOSE_DAILY_REQUESTS` | same | `150` / `500000` / `research_agent:80,signals:40,enrichment:30` | Shared across workers (`llm_usage`, day = midnight PT); exhausted → work deferred, nothing sent. |
+| `GEMINI_BASE_URL` | same | `https://generativelanguage.googleapis.com/v1beta` | HTTPS only. |
 | `BRAND_WEBSITE_CHECKS_PER_CYCLE` | article-processor | `5` | Website verification needs `SEARCH_PROVIDER=searxng`; otherwise recorded as `unavailable`. |
 | `AGENT_MAX_ITERATIONS` / `AGENT_MAX_TOOL_CALLS` | discovery-agent | `12` / `20` | Enforced in code. |
 | `AGENT_MAX_SEARCH_CALLS` / `AGENT_MAX_RSS_CALLS` / `AGENT_MAX_WEBPAGE_FETCHES` | discovery-agent | `3` / `5` / `5` | Failed calls count. |
