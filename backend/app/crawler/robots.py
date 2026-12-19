@@ -43,6 +43,12 @@ class RobotsPolicy:
             return False
         return rules.parser.can_fetch(self._user_agent, url)
 
+    def sitemaps(self, url: str) -> list[str]:
+        """Advertised sitemap URLs from the already-loaded robots policy."""
+        parts = urlsplit(url)
+        rules = self._cache.get(f"{parts.scheme}://{parts.netloc}")
+        return (rules.parser.site_maps() or []) if rules and rules.parser else []
+
     def _load(self, origin: str, host: str) -> _Rules:
         robots_url = f"{origin}/robots.txt"
         try:

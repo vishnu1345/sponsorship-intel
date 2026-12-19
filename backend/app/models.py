@@ -2489,3 +2489,63 @@ class YouTubeRemoval(Base):
     __tablename__ = "youtube_removals"
 
     channel_digest: Mapped[str] = mapped_column(Text, primary_key=True)
+
+
+class MonitorPage(Base):
+    """A scheduled, governed first-party URL and its two most recent normalized snapshots."""
+    __tablename__ = "monitor_pages"
+    __table_args__ = (
+        UniqueConstraint("brand_id", "url_key", "is_synthetic", name="uq_monitor_page_url"),
+        UniqueConstraint("id", "is_synthetic", name="uq_monitor_page_synthetic"),
+        ForeignKeyConstraint(["evidence_id", "is_synthetic"], ["evidence_records.id", "evidence_records.is_synthetic"],
+                             ondelete="CASCADE", name="fk_monitor_page_evidence"),
+        CheckConstraint("kind IN ('home','sitemap','product','collection','campaign','partnership')", name="ck_monitor_kind"),
+        CheckConstraint("status IN ('pending','active','failed','blocked','gone','alias')", name="ck_monitor_status"),
+        CheckConstraint("failures >= 0 AND missing_count >= 0 AND (interval_minutes IS NULL OR interval_minutes >= 60)", name="ck_monitor_schedule"),
+        Index("ix_monitor_due", "is_synthetic", "next_due_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    brand_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("brands.id", ondelete="CASCADE"), nullable=False)
+    domain: Mapped[str] = mapped_column(Text, nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    url_key: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    evidence_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), unique=True)
+    snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    previous_snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    fingerprint: Mapped[str | None] = mapped_column(Text)
+    etag: Mapped[str | None] = mapped_column(Text)
+    last_modified: Mapped[str | None] = mapped_column(Text)
+    final_url: Mapped[str | None] = mapped_column(Text)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    previous_observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    interval_minutes: Mapped[int | None] = mapped_column(Integer)
+    failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    missing_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    last_error: Mapped[str | None] = mapped_column(Text)
+    http_status: Mapped[int | None] = mapped_column(Integer)
+
+
+class MonitorChange(Base):
+    """Bounded history of observed changes, independent of sponsorship classification."""
+    __tablename__ = "monitor_changes"
+    __table_args__ = (
+        ForeignKeyConstraint(["page_id", "is_synthetic"], ["monitor_pages.id", "monitor_pages.is_synthetic"],
+                             ondelete="CASCADE", name="fk_monitor_change_page"),
+        CheckConstraint("action IN ('added','modified','removed','page_removed')", name="ck_monitor_action"),
+        Index("ix_monitor_change_page_date", "page_id", "observed_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    page_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    action: Mapped[str] = mapped_column(Text, nullable=False)
+    item_key: Mapped[str] = mapped_column(Text, nullable=False)
+    before: Mapped[dict | None] = mapped_column(JSONB)
+    after: Mapped[dict | None] = mapped_column(JSONB)
+    previous_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    signal_topic: Mapped[str | None] = mapped_column(Text)

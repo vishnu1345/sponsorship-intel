@@ -29,6 +29,7 @@ Keep this file short and current: update it whenever a phase lands or a decision
 | MS2 | Opt-in direct creator recruitment adapter, bounded public-page discovery and verification, revalidation, internal CLI and scheduled worker (migrations 0023 and 0024) | phase-ms2-recruitment |
 | MS3 | Opt-in official YouTube Data API adapter with conservative disclosure extraction, persistent quotas, internal evidence and relationships, refresh and removal (0025). Live trial blocked by missing API credentials and project approval. | phase-ms3-youtube |
 | MS4 | Internal reverse sponsorship discovery: granted public evidence, revision-scoped observations, comparable-creator graph and heuristic brand rank, internal CLI and optional worker (0026–0027). Real trial found no attributable platform creators or candidate brands. | phase-ms4-reverse |
+| MS5 | Official brand website monitoring: verified-domain and path grants, conditional HTTP schedules, bounded snapshots, meaningful changes, internal signals and optional worker (0028). Local real-source baselines established on five permitted domains. | phase-ms5-website-monitor |
 
 _MS1 verification (local, 2026-12-19): full backend suite `pytest -W error` 1055 passed, 1 skipped (opt-in); 33 new tests (27 evidence, 6 legacy compatibility); `alembic check` clean; migration 0022 downgrade/upgrade round-trip; historical mirror on the dev database: 491 articles, 35 signals, second run changes nothing._
 
@@ -43,6 +44,8 @@ technology queries returned upstream errors. See [the experiment log](phases/pha
 
 _MS4 verification (local, 2026-12-19): 11 focused tests passed and the full backend regression passed 1,097 tests, 5 skipped (`-W error`). Migrations 0026–0027 round-tripped in an isolated database, `alembic check` found no drift and the development database is at head. The rebuilt reverse-worker skipped external work in its smoke test. Synthetic evaluation improved precision from 2/4 to 2/3 at 2/2 recall. The real stored RSS experiment inspected 67 records, found two ambassador statements requiring identity review, and produced zero attributable creator relationships and candidate brands. See [MS4 evaluation](phases/phase-ms4-reverse.md#evaluation-2026-12-19)._
 
+_MS5 local evaluation (2026-12-19): 15 Indian official identity candidates manually reviewed in a separate local corpus; five domains granted, all accessible, ten withheld for terms or incomplete permission review. Initial run established 11 HTML baselines and four sitemaps. Versioned repeat produced one 304 and ten stable responses, zero meaningful changes or signals. Three runs consumed 68 HTTP attempts and zero Gemini calls; no multi-day experiment was started. Migration 0028 applied locally, round-tripped in an isolated database and passed Alembic drift detection. Full backend regression passed 1,106 tests, 5 skipped; final focused compatibility passed 221 tests, 1 skipped, and all 12 final MS5 tests passed. Rebuilt worker smoke test skipped external work. See [MS5 evaluation and runbook](phases/phase-ms5-website-monitor.md#live-cohort-review-2026-12-19)._
+
 ## Key decisions (still binding)
 - Free/local only: no paid APIs. Exception authorised by the owner (15E): the Gemini **free tier** for public research data only (research agent, signal classification, brand enrichment), metered by local daily limits; billing is never enabled by the app and private creator data (pitches, profiles) never leaves the machine.
 - Application-level tenancy (RLS deferred); shared data has no `user_id`.
@@ -51,7 +54,7 @@ _MS4 verification (local, 2026-12-19): 11 focused tests passed and the full back
 - Nothing is sent to brands (no outreach). Creators get in-app digests, and email only after explicit opt-in; the default email provider is `console` (simulates). No production email delivery is configured or authorized; Mailpit is dev-only.
 - Notification cooldown moves only on a qualifying delivery (in-app persisted or SMTP-accepted email); simulated/failed/unknown never count. Delivery is at-least-once for definite failures and at-most-once for ambiguous SMTP outcomes: no exactly-once claim.
 - Instagram data is self-reported; no Meta integration yet. Legal pages are placeholders.
-- Migrations run at backend start (`alembic upgrade head`); latest migration `0027`.
+- Migrations run at backend start (`alembic upgrade head`); latest migration `0028`.
 - Phase 15D: profile changes queue matching (never inline inference); research shares the worker by group with aging, admin requests (priority 90) first; unavailable providers are gated, never retried in a loop; synthetic accounts are only marked explicitly (CLI/fixtures), never inferred from email domains, never deleted.
 - Phase 14: admin = `users.is_admin` checked in the DB per request, granted only by `python -m app.admin_cli`; admin jobs are one active per kind (partial unique index) run by the existing workers; frontend stays plain CSS (no Tailwind/shadcn migration).
 
@@ -72,7 +75,7 @@ _MS4 verification (local, 2026-12-19): 11 focused tests passed and the full back
 - MS1: new signal types are never published to creators until a per-type eligibility policy is validated; `paid` is recorded only with explicit evidence; synthetic evidence is DB-isolated; adapters are off by default and use only the safe-fetch gateway.
 
 ## Upcoming work (not started; confirm scope before starting)
-- **Multi-source phases 5-10** (website monitoring, affiliate/agency, e-commerce/hiring, Meta/Instagram, historical prediction, multi-signal ranking): see MULTI_SOURCE_INTELLIGENCE.md.
+- **Multi-source phases 6-10** (affiliate/agency, e-commerce/hiring, Meta/Instagram, historical prediction, multi-signal ranking): see MULTI_SOURCE_INTELLIGENCE.md.
 - **Phase 16: privacy and security hardening** (postponed from 15).
 - Production hardening: JWT revocation, finer admin roles, production images, egress controls.
 - Terms re-acceptance, matching-profile settings UI.

@@ -172,6 +172,11 @@ Copy `.env.example` → `.env` (git-ignored). Compose refuses to start if the DB
 | `SIGNALS_MAX_ATTEMPTS` / `SIGNALS_RETRY_BACKOFF_SECONDS` / `SIGNALS_REEVALUATE_HOURS` | article-processor | `5` / `300` / `12` | Per-pair retries; periodic re-check of accepted events (expiry, staleness). |
 | `EVIDENCE_MIRROR_ENABLED` / `EVIDENCE_MIRROR_BATCH` | article-processor | `true` / `300` | MS1: mirror stored articles and classified signals into unified evidence after each cycle (read-only on legacy tables, idempotent). |
 | `EVIDENCE_ADAPTERS_ENABLED` / `EVIDENCE_DISABLED_ADAPTERS` | adapter runner (CLI, future worker) | `false` / empty | MS1 master switch for source adapters and a comma-separated kill list; adapters also start disabled in `adapter_state`. |
+| `MONITOR_DOMAINS` / `MONITOR_SEEDS` / `MONITOR_PATH_GRANTS` | monitor-worker | empty / empty / `{}` | Reviewed exact official brand domains, optional initial URLs and scoped JSON path-prefix grants. |
+| `MONITOR_FETCHES` / `MONITOR_DAILY_FETCHES` / `MONITOR_DOMAIN_FETCHES` | monitor-worker | `60` / `250` / `12` | Hard HTTP attempt caps per run, 24-hour window and domain, including robots and redirects. |
+| `MONITOR_DOMAINS_PER_RUN` / `MONITOR_PAGES_PER_DOMAIN` | monitor-worker | `12` / `40` | Domain scheduling and discovered target bounds. |
+| `MONITOR_RUNTIME_SECONDS` / `MONITOR_INTERVAL_SECONDS` | monitor-worker | `600` / `1800` | Leased run deadline and worker tick. |
+| `MONITOR_PAGE_HOURS` / `MONITOR_PARTNERSHIP_HOURS` / `MONITOR_GEMINI_CALLS` | monitor-worker | `24` / `6` / `0` | Per-page default revisit intervals and optional free-tier interpretation cap. |
 | `REVERSE_SOURCES` | reverse-worker | empty | Explicit reviewed publisher host=brand\|agency\|portfolio\|news grants; empty grants permit no discovery. |
 | `REVERSE_SEARCHES` / `REVERSE_FETCHES` / `REVERSE_GEMINI_CALLS` | reverse-worker | `2` / `8` / `0` | Per-run search, HTTP attempts (including robots/redirects) and optional free-tier follow-up veto limits. |
 | `REVERSE_POOL` / `REVERSE_MIN_SIMILARITY` / `REVERSE_SIMILARITY_WEIGHTS` | reverse-worker | `100` / `0.58` / documented defaults | Bounded similar-creator traversal and versioned heuristic weighting. Optional JSON weights must sum to one. |
@@ -217,6 +222,7 @@ sponsorship-intel/
 │   │   ├── seed.py / seed_data.py # idempotent registry seed (python -m app.seed)
 │   │   ├── crawler/           # RSS pipeline: config, netsafe, fetch, robots, parse, normalize, store, service
 │   │   ├── evidence/          # MS1 unified evidence, signal taxonomy, identity resolution, corroboration, adapters, legacy mirror
+│   │   ├── monitor/           # MS5 official website discovery, conditional snapshots, change signals and operator worker
 │   │   ├── reverse/           # MS4 source grants, attributed relationships, graph ranking, internal CLI and worker
 │   │   ├── processing/        # article processing: config, embeddings, entities, duplicates, events, service
 │   │   ├── niches.py          # niche taxonomy rules (slugs, cycles, curated brand links)
@@ -317,3 +323,8 @@ discovery. See [MS3 operations and API retention](phases/phase-ms3-youtube.md).
 ### Reverse worker (MS4)
 
 The optional `reverse` Compose profile runs `python -m app.reverse worker`. It scans permitted mirrored news and refreshes or discovers approved public collaboration reports through the MS1 leased adapter runner, shared search provider and metered robots-aware safe-fetch gateway. PostgreSQL `reverse_attributions` extends existing relationship and signal evidence links; graph traversal and scoring use the selected profile and active pgvector niche space. Review and investigation are internal CLI commands, with source grants and evidence eligibility checked on read. The worker performs retention maintenance even when its discovery switches are off. See [MS4 operations, evaluation and limitations](phases/phase-ms4-reverse.md).
+
+
+### Official website monitor worker (MS5)
+
+The optional `monitor` Compose profile runs `python -m app.monitor worker`. The existing adapter lease, gateway and PostgreSQL registry govern each request. The `monitor_pages` and `monitor_changes` tables carry a bounded snapshot and revision history, validators, scheduled due dates and change evidence. The adapter writes internal MS1 signals only for explicit newly observed changes, uses reviewed domain and optional path grants, and shares the existing Gemini free-tier meter when enabled. See [MS5 monitoring and local trial](phases/phase-ms5-website-monitor.md).

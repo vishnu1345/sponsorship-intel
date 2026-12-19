@@ -205,6 +205,13 @@ class AdapterRunner:
         raw = adapter.fetch(ctx, item)
         report.metrics["fetched"] += 1
         draft = adapter.normalize(raw)
+        if draft is None:
+            with self.sessions() as s, s.begin():
+                st, _ = self._owned_state(s, ctx.spec.key, run_id)
+                if not adapter.persist_observation(s, ctx, item, raw, report.metrics):
+                    raise ValueError("adapter did not handle observation")
+                st.checkpoint = deepcopy(ctx.checkpoint)
+            return
         candidates = adapter.extract(draft) if adapter.spec.capabilities.extract_signals else []
         kept, problems = adapter.validate(draft, candidates)
         report.metrics["candidates_rejected"] += len(problems)

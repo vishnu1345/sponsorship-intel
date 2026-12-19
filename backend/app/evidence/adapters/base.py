@@ -135,7 +135,7 @@ class SourceAdapter(ABC):
         raise NotImplementedError(f"{self.spec.key} does not fetch items")
 
     @abstractmethod
-    def normalize(self, raw: RawDocument) -> EvidenceDraft: ...
+    def normalize(self, raw: RawDocument) -> EvidenceDraft | None: ...
 
     @abstractmethod
     def extract(self, draft: EvidenceDraft) -> list[SignalCandidate]: ...
@@ -145,6 +145,10 @@ class SourceAdapter(ABC):
 
     def prepare_candidates(self, session, ctx: AdapterContext, draft: EvidenceDraft, evidence, candidates):
         return candidates
+
+    def persist_observation(self, session, ctx: AdapterContext, item, raw, metrics) -> bool:
+        """Handle a transport/state observation atomically when no standard evidence draft applies."""
+        return False
 
     def after_persist(self, session, ctx: AdapterContext, draft: EvidenceDraft, evidence, signals: list) -> None:
         """Adapter-specific bookkeeping inside the persistence transaction (e.g. availability, revalidation schedule)."""
@@ -186,6 +190,7 @@ class SafeFetchGateway:
         self.requests = 0
         self.count_http_attempts, self.url_allowed = count_http_attempts, url_allowed
         self.on_request: Callable[[], None] | None = None
+        self.before_charge: Callable[[str], None] | None = None
         self._sleep, self._monotonic, self._last = sleep, monotonic, None
 
     def _before_request(self, url: str) -> None:
@@ -195,21 +200,23 @@ class SafeFetchGateway:
             raise AccessDenied("destination outside adapter access policy")
         if self.spec.capabilities.robots_required and self.robots is not None and not self.robots.allowed(url):
             raise AccessDenied(f"robots.txt disallows {url}")
-        self._charge_attempt()
+        self._charge_attempt(url)
 
     def before_robots_request(self, url: str) -> None:
         """For adapters that meter robots traffic, constrain and charge each hop without recursive policy lookup."""
         from urllib.parse import urlsplit
         if urlsplit(url).path != "/robots.txt" or self.url_allowed is None or not self.url_allowed(url):
             raise AccessDenied("robots redirect outside adapter policy")
-        self._charge_attempt()
+        self._charge_attempt(url)
 
-    def _charge_attempt(self) -> None:
+    def _charge_attempt(self, url: str) -> None:
         if self.max_requests is not None and self.requests >= self.max_requests:
             raise QuotaExceeded(self.spec.key)
         interval = 60.0 / max(1, self.spec.rate_limit.requests_per_minute)
         if self._last is not None and (wait := interval - (self._monotonic() - self._last)) > 0:
             self._sleep(wait)
+        if self.before_charge is not None:
+            self.before_charge(url)
         if self.on_request is not None:
             self.on_request()
         self.requests += 1
