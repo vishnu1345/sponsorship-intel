@@ -238,12 +238,33 @@ def _evidence_rows(s, candidate_id: uuid.UUID, checked: Checked, skip_urls: set[
     return count
 
 
+def checked_from_candidate(s, candidate_id: uuid.UUID) -> Checked:
+    """The stored candidate as a minimal Checked (for re-routing after its fetched pages were ingested)."""
+    from app.agents.ledger import EvidenceRecord
+
+    c = s.get(DiscoveryCandidate, candidate_id)
+    rows = s.scalars(select(DiscoveryEvidence).where(DiscoveryEvidence.candidate_id == candidate_id)).all()
+    citations = [(EvidenceRecord(ref="", kind=r.evidence_type, url=r.url, normalized_url=r.normalized_url,
+                                 title=r.source_title or "", text="", retrieved_at=r.retrieved_at, tool_sequence=0,
+                                 published_at=r.published_at, article_id=r.article_id, source_id=r.source_id),
+                  r.excerpt, r.supports_claim) for r in rows]
+    return Checked(citations, c.brand_id, c.brand_resolution, c.possible_brand_ids, c.proposed_brand_name,
+                   c.proposed_brand_normalized_name, c.proposed_brand_website, c.event_id, None)
+
+
 def submit_candidate(ctx: ToolContext, cand: CandidateSubmission) -> ToolOutcome:
+    from app.agents import routing
+
     checked = check_submission(ctx, cand)
     key = dedup_key(checked)
     refs = [r.ref for r, _, _ in checked.citations]
     with ctx.session_factory() as s:
         s.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": DISCOVERY_LOCK_KEY})
+        useful, why = routing.assess(s, ctx.task_spec, checked)
+        if not useful:  # Phase 15E: valid but adds nothing for this task -> refused, counted, nothing stored
+            s.rollback()
+            raise ToolFailure(f"not a useful finding for this task: {why}. Nothing stored. "
+                              f"{ctx.task_spec.requirement()}")
         kind, existing_id, detail = _find_duplicate(s, ctx, checked)
         if kind == "duplicate":
             s.rollback()
@@ -253,6 +274,10 @@ def submit_candidate(ctx: ToolContext, cand: CandidateSubmission) -> ToolOutcome
             known = set(s.scalars(select(DiscoveryEvidence.normalized_url)
                                   .where(DiscoveryEvidence.candidate_id == existing_id)).all())
             added = _evidence_rows(s, existing_id, checked, known)
+            routed = routing.route(s, checked) if ctx.task_spec is not None else None
+            if routed is not None:
+                s.execute(text("UPDATE discovery_candidates SET status = 'routed', updated_at = now() "
+                               "WHERE id = :c AND status = 'pending_review'"), {"c": existing_id})
             s.commit()
             summary = f"added {added} evidence item(s) to existing candidate {existing_id}"
             return ToolOutcome({"stored": "additional_evidence", "candidate_id": str(existing_id),
@@ -268,7 +293,8 @@ def submit_candidate(ctx: ToolContext, cand: CandidateSubmission) -> ToolOutcome
             title=cand.title, observed_fact=cand.observed_fact, signal_type=cand.signal_type,
             opportunity_hypothesis=cand.opportunity_hypothesis,
             relevant_creator_categories=cand.relevant_creator_categories, sponsorship_confirmed=False,
-            status="pending_review", finding_kind="existing_event_evidence" if checked.event_id else "new_event",
+            status="routed" if ctx.task_spec is not None else "pending_review",
+            finding_kind="existing_event_evidence" if checked.event_id else "new_event",
             event_id=checked.event_id,
             event_date=datetime.combine(checked.event_date, time.min, UTC) if checked.event_date else None,
             dedup_key=key, validation_notes="; ".join(notes) or None,
@@ -277,6 +303,10 @@ def submit_candidate(ctx: ToolContext, cand: CandidateSubmission) -> ToolOutcome
         try:
             s.flush()
             _evidence_rows(s, candidate.id, checked)
+            if ctx.task_spec is not None:  # Phase 15E: into the automatic pipeline (its policies decide)
+                routed = routing.route(s, checked)
+                candidate.validation_notes = "; ".join(
+                    [*notes, f"useful: {why}", "routed: " + ", ".join(f"{k}={v}" for k, v in routed.items())])[:2000]
             s.commit()
         except IntegrityError as exc:
             s.rollback()
@@ -284,7 +314,7 @@ def submit_candidate(ctx: ToolContext, cand: CandidateSubmission) -> ToolOutcome
                 raise
             raise ToolFailure("an identical candidate was stored concurrently; nothing stored") from None
         result = {"stored": candidate.finding_kind, "candidate_id": str(candidate.id),
-                  "brand_resolution": checked.resolution, "status": "pending_review",
+                  "brand_resolution": checked.resolution, "status": candidate.status,
                   "validation_notes": notes}
     return ToolOutcome(result, f"stored candidate {candidate.id} ({candidate.finding_kind}, {checked.resolution})",
                        evidence_refs=refs, terminal_status="completed", decision_summary=cand.title)

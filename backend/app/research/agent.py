@@ -30,7 +30,10 @@ def run_agent_task(build_agent, ctx: workflows.Context, task) -> dict:
     brief = brief_for(task)
     if brief is None:
         return {"agent": "not_applicable"}
+    from app.agents.routing import route_pending, spec_for
+
     agent = build_agent(brief)
+    agent.task_spec = spec_for(task, ctx.settings.research_max_page_age_days)  # Phase 15E: task-specific success criteria + routing to the pipeline
     report = agent.run()
     stats = {"agent_run_id": str(report.run_id), "agent_status": report.status,
              "agent_termination": report.termination_reason, "agent_error": (getattr(agent, "_error", None) or "")[:120]
@@ -60,4 +63,16 @@ def run_agent_task(build_agent, ctx: workflows.Context, task) -> dict:
         if created:
             stats["ingested"] += 1
             stats["article_ids"].append(str(article_id))
+    # Phase 15E: submissions are counted apart from useful findings (routed to the automatic pipeline)
+    from sqlalchemy import text
+
+    with ctx.sessions() as s:
+        stats["submissions"] = s.scalar(text(
+            "SELECT count(*) FROM agent_tool_calls WHERE agent_run_id = :r AND tool_name = 'submit_discovery_candidate'"),
+            {"r": report.run_id}) or 0
+        stats["useful_findings"] = s.scalar(text(
+            "SELECT count(*) FROM discovery_candidates WHERE agent_run_id = :r AND status = 'routed'"),
+            {"r": report.run_id}) or 0
+    if stats["useful_findings"] and stats["article_ids"]:
+        stats["mentions_routed_after_ingest"] = route_pending(ctx.sessions, report.run_id)
     return stats

@@ -58,7 +58,7 @@ from app.processing.events import assign_event
 
 logger = logging.getLogger("app.processing")
 
-PIPELINE_VERSION = "p6.1"
+PIPELINE_VERSION = "p6.2"  # 15E: commercial-possessive cue for NER-mislabelled brand names
 PROCESSING_LOCK_KEY = 0x5349_5250_0002  # serializes persist transactions across workers
 
 
@@ -445,6 +445,7 @@ class ArticleProcessor:
                                     entity_type=entity.entity_type))
             session.execute(
                 text("DELETE FROM article_entities WHERE article_id = :a AND source_field <> 'content' "
+                     "AND extraction_method <> 'agent_evidence' "  # 15E: verified agent mentions survive reprocessing
                      "AND NOT (id = ANY(CAST(:keep AS uuid[])))"),
                 {"a": article.id, "keep": [str(i) for i in entity_ids.values()]},
             )
@@ -471,7 +472,9 @@ class ArticleProcessor:
                 )
                 logger.info(kv("processing.brand.linked", article_id=article.id, brand_id=brand_id, method=method))
             session.execute(
-                text("DELETE FROM article_brands WHERE article_id = :a AND NOT (brand_id = ANY(CAST(:keep AS uuid[])))"),
+                text("DELETE FROM article_brands WHERE article_id = :a AND NOT (brand_id = ANY(CAST(:keep AS uuid[]))) "
+                     "AND brand_id NOT IN (SELECT brand_id FROM article_entities WHERE article_id = :a "
+                     "AND extraction_method = 'agent_evidence' AND resolution = 'linked' AND brand_id IS NOT NULL)"),
                 {"a": article.id, "keep": [str(b) for b in links]},
             )
             result.brand_links += len(links)

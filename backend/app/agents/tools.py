@@ -91,6 +91,7 @@ class ToolContext:
     sequence: int = 0  # sequence number of the step being executed
     submitter: Callable[[ToolContext, Any], ToolOutcome] | None = None
     query_embedder: Any = None  # app.embeddings.client.QueryEmbedder; None -> keyword search only
+    task_spec: Any = None  # app.agents.routing.TaskSpec: research-task success criteria (None: manual runs)
     _fetcher: Any = None
     _crawler: Any = None
     _robots: Any = None

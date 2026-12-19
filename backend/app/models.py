@@ -458,7 +458,7 @@ HNSW_PARAMS = {"m": 16, "ef_construction": 64}
 DUPLICATE_MATCH_TYPES = ("exact_content", "exact_title", "semantic_candidate")
 ENTITY_TYPES = ("organization", "product", "brand")
 ENTITY_SOURCE_FIELDS = ("title", "summary", "content")  # content: extracted full text (Phase 15C)
-EXTRACTION_METHODS = ("spacy_ner", "known_brand_matcher")
+EXTRACTION_METHODS = ("spacy_ner", "known_brand_matcher", "agent_evidence")  # 15E: verified agent citation
 ENTITY_RESOLUTIONS = ("linked", "ambiguous", "unresolved")
 BRAND_LINK_METHODS = ("exact_name", "alias")
 # candidate: Phase 6 grouping, unreviewed. accepted / rejected: human review (Phase 9). Only accepted events
@@ -733,7 +733,7 @@ AGENT_TYPES = ("outbound_discovery", "research_task")
 AGENT_RUN_STATUSES = ("pending", "running", "completed", "no_finding", "budget_exhausted", "failed")
 AGENT_STEP_TYPES = ("tool_call", "invalid_output", "finish")
 AGENT_STEP_STATUSES = ("ok", "error", "rejected", "budget_exceeded", "duplicate_call")
-CANDIDATE_STATUSES = ("pending_review", "accepted", "rejected", "duplicate")
+CANDIDATE_STATUSES = ("pending_review", "accepted", "rejected", "duplicate", "routed")  # 15E: routed = sent to the automatic pipeline
 CANDIDATE_FINDING_KINDS = ("new_event", "existing_event_evidence")
 CANDIDATE_BRAND_RESOLUTIONS = ("existing", "proposed", "ambiguous")
 EVIDENCE_TYPES = ("stored_article", "webpage", "search_result")

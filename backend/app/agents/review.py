@@ -57,7 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Inspect and review discovery candidates.")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("candidates")
-    p.add_argument("--status", choices=["pending_review", "accepted", "rejected", "duplicate"])
+    p.add_argument("--status", choices=["pending_review", "accepted", "rejected", "duplicate", "routed"])
     p.add_argument("--limit", type=int, default=20)
     sub.add_parser("candidate").add_argument("id", type=uuid.UUID)
     sub.add_parser("runs").add_argument("--limit", type=int, default=20)

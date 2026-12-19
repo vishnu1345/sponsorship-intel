@@ -14,7 +14,7 @@ from app.deps import DbSession
 
 router = APIRouter(tags=["discovery (admin)"], dependencies=[AdminOnly])
 
-CandidateStatus = Literal["pending_review", "accepted", "rejected", "duplicate"]
+CandidateStatus = Literal["pending_review", "accepted", "rejected", "duplicate", "routed"]
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0, le=100_000)]
 

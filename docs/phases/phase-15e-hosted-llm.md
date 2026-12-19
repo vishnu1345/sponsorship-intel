@@ -95,6 +95,10 @@ page). Therefore:
   free, but it took 37 s for a trivial prompt and returned 503s in live tests; `gemini-3.8-flash` returned 503
   "high demand". That page shows no free-tier RPM/RPD for text models, so the actual limits are
   per project in AI Studio. Re-check with `gemini_check --list` before changing models.
+- Budgets in the file are deliberately conservative: 100 requests / 300k tokens per (Pacific) day, split
+  `research_agent:50,signals:30,enrichment:20`; per agent run `AGENT_MAX_ITERATIONS=10`,
+  `AGENT_MAX_INPUT_TOKENS=40000`, `AGENT_MAX_TOOL_RESULT_CHARS=3000`. Compose now passes the `AGENT_MAX_*` run
+  budgets to research-worker, where research tasks run the agent.
 - `config/minimal.env` and `config/full-intelligence.env` are unchanged.
 
 ## Setup (operator)
@@ -152,7 +156,81 @@ page). Therefore:
 - Not live-tested: signal classification and brand enrichment on Gemini. Both are covered by mocked tests only; the
   article-processor was not switched to the cloud config during verification.
 
+## Agent findings in the automatic pipeline (follow-up after the first live runs)
+Why every Gemini candidate needed human review: `submit_discovery_candidate` wrote only to the legacy Phase 7
+queue (`discovery_candidates`, `pending_review`). The automatic Phase 15 chain (mentions → `article_brands` →
+signals → events → eligibility → leads) never saw agent evidence. The only exception was fetched pages, which the
+research task ingested as ordinary articles.
+
+Changes (migration `0019`, `app/agents/routing.py`):
+- **Task-specific success criteria** (`TaskSpec`, research tasks only; manual discovery-agent runs keep the legacy
+  queue):
+  - *Corroboration* (event investigation) requires at least one cited article/page that is not one of the event's
+    articles **and** comes from a different source and web domain, published within `RESEARCH_MAX_PAGE_AGE_DAYS`
+    (45) of the event's own coverage. An older page about another launch by the same brand is refused.
+  - *Discovery* (niche / global) requires an unregistered brand or an article not yet linked to the cited brand.
+  - Anything else is refused with the reason and requirement (nothing stored; at most 3 submission attempts per
+    run). The agent can keep looking or finish.
+  - Research results record `submissions` separately from `useful_findings`. A task is `succeeded` only with a
+    useful finding.
+- **Routing**: a useful finding is stored with status `routed`. For every cited stored article, the brand name is
+  located **verbatim** in the article's own title, summary or full text and recorded as a mention
+  (`article_entities.extraction_method = 'agent_evidence'`, `unresolved`). From there the existing policies decide:
+  `relink` links registered names, 15A brand discovery evaluates unregistered names (its intake now reads agent
+  mentions), and signals and eligibility classify and decide as for any linked pair. Nothing is accepted because an
+  agent said so. Pages fetched in the run are routed again after the task ingests them. Agent mentions and their
+  links survive article reprocessing.
+- **Search guidance**: the first runs made no `search_web` calls. The system prompt's "suggested approach" named
+  only stored-data tools, and the brief stated no success requirement. The prompt now names `search_web` →
+  `fetch_webpage` for when stored articles cannot satisfy the task, and each task states its requirement. Searching
+  is not forced.
+- **Token reduction**: the first turn of each run is ~10k characters, resent every turn (system 2.0k, tool schemas
+  7.0k, source list 0.7k), and up to three recent tool results of ≤4,000 chars ride along. Research tasks now hide
+  the tools they can't use (RSS refresh/source articles; creator demand for corroboration; about 1.3k chars) and the
+  source list that only those tools need. The cloud config caps tool results at 3,000 chars and sets
+  `AGENT_MAX_ITERATIONS=10` and `AGENT_MAX_INPUT_TOKENS=40000` (now passed through Compose). Evidence is still
+  verified against the full stored/fetched text.
+- **Missed brand linkage (Lifestyle)**: the article was stored with **no mentions at all**, because the small spaCy
+  model labels "Lifestyle" as PERSON and only ORG/PRODUCT spans become brand candidates. This was not specific to
+  that campaign. A PERSON/NORP/FAC/WORK_OF_ART span followed by a possessive commercial phrase ("X’s latest sale
+  campaign", "X’s new collection/stores/range/tagline"…) is now an organization mention (`PIPELINE_VERSION p6.2`);
+  places and "X’s ambassador" are excluded. 15A gains the matching `possessive_commercial` marketing cue
+  (`rules-2`). Registration is still decided by the 15A policy. Older articles benefit only when reprocessed; a
+  name that NER does not tag at all ("Nykaa ropes in …" gives no entity) is still missed.
+
+## Follow-up live verification (2026-12-19, cloud config, Ollama stopped)
+- **Providers**: startup probes on article-processor and research-worker: `gemini ok`, `search ok`, `ollama
+  disabled`. Ollama was stopped (`docker compose stop ollama`).
+- **Signals and enrichment on Gemini**: three pairs were classified by `gemini-3.5-flash-lite`. WhatsApp and Muse
+  were each `product_launch`/moderate with a verbatim quote, and no call failed. 21 more pairs were deferred at the
+  per-cycle LLM cap and kept rule results. One brand enrichment ran (Instagram, industry `technology_software`,
+  stored as `inferred`). Usage: signals 5 requests / 968 tokens, enrichment 1 / 227.
+- **Fallback**: `python -m app.signals run --reclassify` with Gemini unreachable (`GEMINI_BASE_URL` to an `.invalid`
+  host) made 2 failed calls, opened the circuit, and classified all 449 pairs with rules (64 meaningful, cycle `ok`).
+  With an empty key the provider is not configured and no LLM call is attempted.
+- **Agent runs** (4 tasks, `live15e-3:*`). Searching happened in every run: 6 `search_web`, 5 `fetch_webpage`
+  (1 refused as an unseen URL, 1 HTTP 403 not bypassed).
+
+  | task | tools | outcome | input / output tokens |
+  |---|---|---|---|
+  | niche discovery (fashion) | 4 (2 web searches) | no_finding (nothing verifiable) | 12,697 / 200 |
+  | global discovery (celebrity campaigns) | 5 (1 search, 1 fetch) | no_finding (Pirelli page had no publication date, so it was not usable) | 17,989 / 296 |
+  | corroborate Disney Consumer Products (Marvel launch) | 9 (2 searches, 3 fetches, 2 submissions) | routed, but the page was a July 2026 Spider-Man release, not the same launch, and ingestion dropped it as outside the evidence window. This led to the time-window rule above (added after this run). | 31,987 / 1,049 |
+  | corroborate WhatsApp (SIM binding) | 6 (1 search, 1 fetch, 1 submission) | routed: TechCrunch article on Muse launching in India, ingested, agent mention linked to WhatsApp | 24,213 / 581 |
+
+  Average input per run: 21.7k tokens (first cycle: about 27k per run for 6 runs, 164k in total).
+- **Downstream (automatic)**: the processor kept the agent mention and linked it, and signals classified the six
+  brands on the TechCrunch article. The event builder made new candidate events for Meta (product_launch) and Muse
+  (market_expansion), each single-source moderate. It did **not** attach the article to the WhatsApp SIM-binding
+  event, because it is about a different announcement. No live run reached an accepted event or a lead.
+  That path is covered by `test_routed_second_publisher_corroborates_event_to_acceptance_and_leads`: a moderate
+  single-source candidate becomes `accepted` (`corroborated`) and gets a creator lead after an agent-routed
+  second-publisher article.
+
 ## Limitations
+- Usefulness checks are structural (another publisher, not yet linked, within the time window). Whether the cited
+  coverage is about the *same announcement* is left to event clustering and eligibility, which kept the WhatsApp
+  finding out of the SIM-binding event. A routed finding therefore may not corroborate anything in the end.
 - Free-tier quotas are per Google Cloud project and are not published per model in the docs. The local limits are
   conservative guesses: tune them to the limits AI Studio shows.
 - Rate-limit messages from the provider are classified by text ("per day"/"daily"/`quota_exceeded`). An

@@ -141,7 +141,7 @@ class BrandDiscoveryService:
                        COALESCE(a.published_at, a.fetched_at) AS seen_at
                 FROM article_entities e
                 JOIN articles a ON a.id = e.article_id
-                WHERE e.resolution = 'unresolved' AND e.extraction_method = 'spacy_ner'
+                WHERE e.resolution = 'unresolved' AND e.extraction_method IN ('spacy_ner', 'agent_evidence')
                   AND NOT EXISTS (SELECT 1 FROM brand_candidate_mentions m WHERE m.entity_id = e.id)
                 ORDER BY e.created_at, e.id
                 LIMIT :n

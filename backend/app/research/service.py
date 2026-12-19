@@ -194,6 +194,8 @@ class ResearchService:
         elif stats.get("agent_status"):
             g.success()
         payload["agent"] = {k: v for k, v in stats.items() if k != "article_ids"}
+        if stats.get("useful_findings"):  # Phase 15E: only a useful (routed) finding makes the task succeed
+            outcome = "succeeded"
         if stats.get("agent_run_id"):
             with self.sessions() as s, s.begin():
                 s.execute(text("UPDATE research_tasks SET agent_run_id = CAST(:r AS uuid) WHERE id = :id"),

@@ -60,9 +60,10 @@ Rules (the application enforces them; violating them wastes your budget):
    sponsorship. Describe only what the evidence states in observed_fact; put inference in opportunity_hypothesis.
 6. If nothing is clearly supported, call finish with outcome "no_finding". Ending without a finding is fine.
 
-Suggested approach: get_creator_demand; search_articles with keywords for brand activity in the top categories
-(launch, campaign, influencer, collaboration, funding, expansion, sale); check search_brands and search_events;
-then submit_discovery_candidate once, or finish."""
+Suggested approach: search_articles with keywords for brand activity (launch, campaign, influencer, collaboration,
+funding, expansion, sale); check search_brands and search_events. When the stored articles cannot satisfy the
+task (for example coverage from another publisher, or news not yet in the store), use search_web and then
+fetch_webpage on a promising result. Then submit_discovery_candidate once, or finish."""
 
 
 @dataclass
@@ -114,7 +115,7 @@ class DiscoveryAgent:
                  monotonic: Callable[[], float] = time.monotonic,
                  fetcher_factory: Callable[[], Any] | None = None,
                  crawler_factory: Callable[[], Any] | None = None,
-                 query_embedder: Any = None, task_brief: str | None = None) -> None:
+                 query_embedder: Any = None, task_brief: str | None = None, task_spec: Any = None) -> None:
         self.sessions = session_factory
         self.query_embedder = query_embedder  # app.embeddings.client.QueryEmbedder | None (keyword search only)
         self.settings = settings
@@ -128,6 +129,7 @@ class DiscoveryAgent:
         self.crawler_factory = crawler_factory
         # Phase 15C: a research task's brief (built from public names only) focuses the same bounded loop
         self.task_brief = clean(task_brief, 400) if task_brief else None
+        self.task_spec = task_spec  # Phase 15E: app.agents.routing.TaskSpec (success criteria + routing)
         self.objective = (f"{OBJECTIVE} Research task: {self.task_brief}" if self.task_brief else OBJECTIVE)
         self.ledger = RunLedger()
 
@@ -169,9 +171,12 @@ class DiscoveryAgent:
         self.ctx = ToolContext(self.sessions, st, self.ledger, self.search_provider, self.run_id,
                                self.embedding_model, self.embedding_revision, now=self.now,
                                fetcher_factory=self.fetcher_factory, crawler_factory=self.crawler_factory,
-                               submitter=submit_candidate, query_embedder=self.query_embedder)
+                               submitter=submit_candidate, query_embedder=self.query_embedder,
+                               task_spec=self.task_spec)
         self.candidate_id: str | None = None
-        self.specs = tool_specs()
+        hidden = self.task_spec.excluded_tools if self.task_spec is not None else frozenset()
+        self.allowed_tools = [name for name in TOOLS if name not in hidden]
+        self.specs = tuple(t for t in tool_specs() if t.name not in hidden)
         self.system = SYSTEM_PROMPT.format(objective=self.objective)
         self.messages: list[_Msg] = [_Msg(LLMMessage("user", self._initial_message()))]
         try:
@@ -262,11 +267,11 @@ class DiscoveryAgent:
     def _execute(self, call: ToolCall) -> tuple[ToolOutcome, str]:
         st, c = self.settings, self.counters
         c.tool_calls += 1
-        tool = TOOLS.get(call.name)
+        tool = TOOLS.get(call.name) if call.name in self.allowed_tools else None
         started = self.monotonic()
         if tool is None:
             return self._finish_step(call.name, None, None, ToolOutcome(
-                {"error": f"unknown tool {clean(call.name, 60)!r}; allowed: {', '.join(TOOLS)}"},
+                {"error": f"unknown tool {clean(call.name, 60)!r}; allowed: {', '.join(self.allowed_tools)}"},
                 "unknown tool", status="rejected"), started)
         if not isinstance(call.arguments, dict):
             return self._finish_step(call.name, {"_invalid": clean(str(call.arguments), 300)}, None, ToolOutcome(
@@ -420,13 +425,17 @@ class DiscoveryAgent:
 
     def _initial_message(self) -> str:
         st = self.settings
-        with self.sessions() as s:
-            sources = s.execute(select(Source.id, Source.name, Source.source_type).where(Source.is_active.is_(True))
-                                .order_by(Source.priority.desc(), Source.name).limit(20)).all()
-        listing = "; ".join(f"{name} ({kind}) source_id={sid}" for sid, name, kind in sources) or "none"
+        listing = ""
+        if "fetch_rss" in self.allowed_tools:  # the source list only serves the RSS tools
+            with self.sessions() as s:
+                sources = s.execute(select(Source.id, Source.name, Source.source_type)
+                                    .where(Source.is_active.is_(True))
+                                    .order_by(Source.priority.desc(), Source.name).limit(20)).all()
+            listing = "Registered active sources: " + ("; ".join(
+                f"{name} ({kind}) source_id={sid}" for sid, name, kind in sources) or "none") + ".\n"
         return (
             f"Today is {self.now().date().isoformat()}. Start the research now.\n"
-            f"Registered active sources: {listing}.\n"
+            f"{listing}"
             f"Budgets: {st.agent_max_iterations} turns, {st.agent_max_tool_calls} tool calls, "
             f"{st.agent_max_search_calls} web searches (provider: {self.search_provider.name}), "
             f"{st.agent_max_rss_calls} RSS refreshes, {st.agent_max_webpage_fetches} page fetches, "
@@ -435,6 +444,7 @@ class DiscoveryAgent:
             f"relevant_creator_categories values: {', '.join(sorted(CATEGORY_IDS))}.\n"
             "Reply with exactly one tool call per turn, no prose."
             + (f"\nResearch task (focus on this): {self.task_brief}" if self.task_brief else "")
+            + (f"\n{self.task_spec.requirement()}" if self.task_spec is not None else "")
         )
 
     @staticmethod
