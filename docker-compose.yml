@@ -361,6 +361,12 @@ services:
       GEMINI_DAILY_TOKEN_LIMIT: ${GEMINI_DAILY_TOKEN_LIMIT:-500000}
       GEMINI_PURPOSE_DAILY_REQUESTS: ${GEMINI_PURPOSE_DAILY_REQUESTS:-research_agent:80,signals:40,enrichment:30}
       RESEARCH_AGENT_GEMINI_MODEL: ${RESEARCH_AGENT_GEMINI_MODEL:-}
+      # agent run budgets (defaults in app/agents/config.py); the cloud config lowers them for the free tier
+      AGENT_MAX_ITERATIONS: ${AGENT_MAX_ITERATIONS:-12}
+      AGENT_MAX_INPUT_TOKENS: ${AGENT_MAX_INPUT_TOKENS:-60000}
+      AGENT_MAX_TOOL_RESULT_CHARS: ${AGENT_MAX_TOOL_RESULT_CHARS:-4000}
+      AGENT_MAX_SEARCH_CALLS: ${AGENT_MAX_SEARCH_CALLS:-3}
+      AGENT_MAX_WEBPAGE_FETCHES: ${AGENT_MAX_WEBPAGE_FETCHES:-5}
     depends_on:
       postgres:
         condition: service_healthy

@@ -177,11 +177,11 @@ Copy `.env.example` → `.env` (git-ignored). Compose refuses to start if the DB
 | `GEMINI_DAILY_REQUEST_LIMIT` / `GEMINI_DAILY_TOKEN_LIMIT` / `GEMINI_PURPOSE_DAILY_REQUESTS` | same | `150` / `500000` / `research_agent:80,signals:40,enrichment:30` | Shared across workers (`llm_usage`, day = midnight PT); exhausted → work deferred, nothing sent. |
 | `GEMINI_BASE_URL` | same | `https://generativelanguage.googleapis.com/v1beta` | HTTPS only. |
 | `BRAND_WEBSITE_CHECKS_PER_CYCLE` | article-processor | `5` | Website verification needs `SEARCH_PROVIDER=searxng`; otherwise recorded as `unavailable`. |
-| `AGENT_MAX_ITERATIONS` / `AGENT_MAX_TOOL_CALLS` | discovery-agent | `12` / `20` | Enforced in code. |
-| `AGENT_MAX_SEARCH_CALLS` / `AGENT_MAX_RSS_CALLS` / `AGENT_MAX_WEBPAGE_FETCHES` | discovery-agent | `3` / `5` / `5` | Failed calls count. |
+| `AGENT_MAX_ITERATIONS` / `AGENT_MAX_TOOL_CALLS` | discovery-agent, research-worker | `12` / `20` | Enforced in code. |
+| `AGENT_MAX_SEARCH_CALLS` / `AGENT_MAX_RSS_CALLS` / `AGENT_MAX_WEBPAGE_FETCHES` | discovery-agent, research-worker | `3` / `5` / `5` | Failed calls count. |
 | `AGENT_MAX_RUNTIME_SECONDS` | discovery-agent | `300` | |
-| `AGENT_MAX_INPUT_TOKENS` / `AGENT_MAX_OUTPUT_TOKENS` | discovery-agent | `60000` / `4000` | Per run, conservative estimate. |
-| `AGENT_MAX_TOOL_RESULT_CHARS` | discovery-agent | `4000` | Size of each tool result sent to the model. |
+| `AGENT_MAX_INPUT_TOKENS` / `AGENT_MAX_OUTPUT_TOKENS` | discovery-agent, research-worker | `60000` / `4000` | Per run, conservative estimate. |
+| `AGENT_MAX_TOOL_RESULT_CHARS` | discovery-agent, research-worker | `4000` | Size of each tool result sent to the model. |
 | `AGENT_DEMAND_MIN_COUNT` | discovery-agent | `3` | Smaller category counts are shown as `<3`. |
 | `AGENT_RESPECT_ROBOTS_TXT` | discovery-agent | `true` | For `fetch_webpage`. |
 | `LOG_LEVEL` | rss-worker, article-processor | `INFO` | `DEBUG` also logs each invalid entry's reason. |
