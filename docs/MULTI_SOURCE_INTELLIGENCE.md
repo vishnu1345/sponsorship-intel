@@ -3,7 +3,7 @@
 Milestone goal: grow from news-centric discovery into an engine that learns sponsorship intent from many source types
 (direct creator recruitment, YouTube, Instagram, ads, affiliate programs, brand site changes, agencies, hiring,
 e-commerce, history, creator-reported outcomes) **without** replacing what already works. MS1 is the shared foundation.
-[MS2](phases/phase-ms2-recruitment.md) adds public direct recruitment discovery for internal review. Schema/rules/ops detail of MS1:
+[MS2](phases/phase-ms2-recruitment.md) adds public direct recruitment discovery, [MS3](phases/phase-ms3-youtube.md) adds gated YouTube evidence, and [MS4](phases/phase-ms4-reverse.md) adds internal reverse discovery from governed public collaboration reports. Schema/rules/ops detail of MS1:
 [phases/phase-ms1-unified-evidence.md](phases/phase-ms1-unified-evidence.md).
 
 ## 1. Architecture audit (what exists, what was reused)
@@ -57,7 +57,7 @@ independent publishers/origins only; (5) nothing reaches creators until a valida
 |-------|-------|---------------|--------------------------------|
 | 2 Direct recruitment discovery | Brand and agency recruitment, ambassador programs and application links | Opt-in adapter, public pages via the safe-fetch gateway, quoted requirements and revalidation | Validate coverage and approve a creator-facing policy before publication |
 | 3 YouTube mining | [Official API metadata and disclosure evidence](phases/phase-ms3-youtube.md) | Opt-in leased adapter, dated video evidence, internal relationships and quota counters | Validate findings with an approved API project before live use |
-| 4 Reverse sponsorship discovery | Start from creator posts to find brands (disclosure → brand) | `resolve_brand`, relationships, ambiguous-candidate queue | Handle→brand false positives; consent/PII boundary |
+| 4 Reverse sponsorship discovery | [Internal creator-to-brand graph and ranking](phases/phase-ms4-reverse.md), implemented | `resolve_brand`, revision-scoped relationship evidence, pgvector niche similarity | Real trial yielded no attributable platform creators; wider approved source coverage and validation required |
 | 5 Website monitoring | Change detection on brand pages (new creator/affiliate page) | `revision` + fingerprint history, `freshness`, first-party grading | Politeness budgets per host |
 | 6 Affiliate / agency discovery | Public affiliate-network listings, agency rosters | `affiliate_partnership`, `agency_recruitment`, `brand_discovery` candidates | Network terms of use |
 | 7 E-commerce / hiring | Marketplace/job listings as indirect indicators | `influencer_marketing_hiring`, `indirect_indicator` class | Classifying roles reliably |

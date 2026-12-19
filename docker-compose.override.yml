@@ -50,6 +50,11 @@ services:
       - ./backend/tests:/app/tests
       - model-cache:/models
 
+  reverse-worker:
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/alembic:/app/alembic
+
   youtube-worker:
     volumes:
       - ./backend/app:/app/app

@@ -2322,6 +2322,7 @@ class ObservedCreator(Base):
     __tablename__ = "observed_creators"
     __table_args__ = (UniqueConstraint("id", "is_synthetic", name="uq_observed_creators_id_synthetic"),)
 
+    created_by_adapter: Mapped[str | None] = mapped_column(Text)
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
@@ -2406,6 +2407,30 @@ class RelationshipEvidence(Base):
     evidence_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ReverseAttribution(Base):
+    """Public attributes attested in the verbatim quote of one relationship observation."""
+    __tablename__ = "reverse_attributions"
+    __table_args__ = (
+        ForeignKeyConstraint(["relationship_id", "evidence_id"],
+                             ["relationship_evidence.relationship_id", "relationship_evidence.evidence_id"],
+                             ondelete="CASCADE", name="fk_reverse_relationship_evidence"),
+        ForeignKeyConstraint(["signal_id", "evidence_id"], ["signal_evidence.signal_id", "signal_evidence.evidence_id"],
+                             ondelete="CASCADE", name="fk_reverse_signal_evidence"),
+        Index("ix_reverse_category", "category", "evidence_id"),
+        Index("ix_reverse_evidence", "evidence_id"),
+        CheckConstraint("revision > 0 AND (audience_size IS NULL OR audience_size >= 0)", name="ck_reverse_values"),
+    )
+    relationship_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    evidence_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    signal_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    category: Mapped[str | None] = mapped_column(Text)
+    niche_slug: Mapped[str | None] = mapped_column(Text)
+    country: Mapped[str | None] = mapped_column(Text)
+    audience_size: Mapped[int | None] = mapped_column(BigInteger)
+    campaign: Mapped[str | None] = mapped_column(Text)
 
 
 class AdapterState(Base):

@@ -1,0 +1,16 @@
+{
+  "dataset": "synthetic-ms4-v1",
+  "profile": {"categories": ["beauty"], "audience_size": 25000, "country": null},
+  "cases": [
+    {"id":"similar","brand":"Aster","positive":true,"text":"Aster paid India-based skincare Instagram creator @fixtureglow (25k followers) for the \"Leaf\" campaign."},
+    {"id":"repeat","brand":"Aster","positive":true,"text":"Aster sponsored beauty Instagram creator @fixtureglow for the \"Rain\" campaign."},
+    {"id":"gift","brand":"Dewline","positive":true,"text":"Dewline gifted products to makeup Instagram creator @fixturerose (20k followers)."},
+    {"id":"cross-platform","brand":"Cedar","positive":false,"text":"Cedar partnered with beauty TikTok creator @fixtureglow (25k followers)."},
+    {"id":"size-mismatch","brand":"Juniper","positive":false,"text":"Juniper signed a commission agreement with beauty Instagram creator @fixturemega (20 million followers)."},
+    {"id":"missing","brand":"Lapis","positive":false,"text":"Lapis sponsored Instagram creator @fixtureblank."},
+    {"id":"wrong-topic","brand":"Indigo","positive":false,"text":"Indigo partnered with gaming Instagram creator @fixturepad (25k followers)."},
+    {"id":"ambiguous","brand":"Twinleaf","positive":false,"ambiguous":true,"text":"Twinleaf sponsored beauty Instagram creator @fixtureamb."},
+    {"id":"stale","brand":"Ochre","positive":false,"age":800,"text":"Ochre partnered with beauty Instagram creator @fixtureold."},
+    {"id":"deleted","brand":"Nimbus","positive":false,"delete":true,"text":"Nimbus appointed beauty Instagram creator @fixturegone as its brand ambassador."}
+  ]
+}

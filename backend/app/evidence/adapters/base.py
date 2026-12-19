@@ -195,6 +195,18 @@ class SafeFetchGateway:
             raise AccessDenied("destination outside adapter access policy")
         if self.spec.capabilities.robots_required and self.robots is not None and not self.robots.allowed(url):
             raise AccessDenied(f"robots.txt disallows {url}")
+        self._charge_attempt()
+
+    def before_robots_request(self, url: str) -> None:
+        """For adapters that meter robots traffic, constrain and charge each hop without recursive policy lookup."""
+        from urllib.parse import urlsplit
+        if urlsplit(url).path != "/robots.txt" or self.url_allowed is None or not self.url_allowed(url):
+            raise AccessDenied("robots redirect outside adapter policy")
+        self._charge_attempt()
+
+    def _charge_attempt(self) -> None:
+        if self.max_requests is not None and self.requests >= self.max_requests:
+            raise QuotaExceeded(self.spec.key)
         interval = 60.0 / max(1, self.spec.rate_limit.requests_per_minute)
         if self._last is not None and (wait := interval - (self._monotonic() - self._last)) > 0:
             self._sleep(wait)
@@ -202,6 +214,7 @@ class SafeFetchGateway:
             self.on_request()
         self.requests += 1
         self._last = self._monotonic()
+
     def get(self, url: str, **kwargs):
         if self.count_http_attempts:
             kwargs["before_request"] = self._before_request

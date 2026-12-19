@@ -172,6 +172,10 @@ Copy `.env.example` → `.env` (git-ignored). Compose refuses to start if the DB
 | `SIGNALS_MAX_ATTEMPTS` / `SIGNALS_RETRY_BACKOFF_SECONDS` / `SIGNALS_REEVALUATE_HOURS` | article-processor | `5` / `300` / `12` | Per-pair retries; periodic re-check of accepted events (expiry, staleness). |
 | `EVIDENCE_MIRROR_ENABLED` / `EVIDENCE_MIRROR_BATCH` | article-processor | `true` / `300` | MS1: mirror stored articles and classified signals into unified evidence after each cycle (read-only on legacy tables, idempotent). |
 | `EVIDENCE_ADAPTERS_ENABLED` / `EVIDENCE_DISABLED_ADAPTERS` | adapter runner (CLI, future worker) | `false` / empty | MS1 master switch for source adapters and a comma-separated kill list; adapters also start disabled in `adapter_state`. |
+| `REVERSE_SOURCES` | reverse-worker | empty | Explicit reviewed publisher host=brand\|agency\|portfolio\|news grants; empty grants permit no discovery. |
+| `REVERSE_SEARCHES` / `REVERSE_FETCHES` / `REVERSE_GEMINI_CALLS` | reverse-worker | `2` / `8` / `0` | Per-run search, HTTP attempts (including robots/redirects) and optional free-tier follow-up veto limits. |
+| `REVERSE_POOL` / `REVERSE_MIN_SIMILARITY` / `REVERSE_SIMILARITY_WEIGHTS` | reverse-worker | `100` / `0.58` / documented defaults | Bounded similar-creator traversal and versioned heuristic weighting. Optional JSON weights must sum to one. |
+| `REVERSE_RUNTIME_SECONDS` / `REVERSE_INTERVAL_SECONDS` | reverse-worker | `120` / `21600` | Leased adapter runtime and worker polling interval. |
 | `EVIDENCE_NEAR_DUPLICATE_DISTANCE` / `EVIDENCE_FRESH_DAYS` / `EVIDENCE_RECENT_DAYS` / `ADAPTER_LEASE_SECONDS` | evidence layer | `6` / `14` / `60` / `900` | Max simhash Hamming distance for a copy (heuristic), freshness bands, adapter lease. |
 | `SIGNALS_LLM_PROVIDER` / `SIGNALS_LLM_MAX_CALLS` / `SIGNALS_LLM_TIMEOUT_SECONDS` / `SIGNALS_LLM_MAX_ATTEMPTS` / `SIGNALS_LLM_NUM_CTX` | article-processor | `off` (Compose: `ollama`) / `3` / `90` / `2` / `2048` | Local LLM only for uncertain pairs; validated, verbatim-quote, cached. |
 | `SIGNALS_TRIGGER_RESCORE` | article-processor | `true` | Queue one `rescore` job when the accepted event set changes. |
@@ -213,6 +217,7 @@ sponsorship-intel/
 │   │   ├── seed.py / seed_data.py # idempotent registry seed (python -m app.seed)
 │   │   ├── crawler/           # RSS pipeline: config, netsafe, fetch, robots, parse, normalize, store, service
 │   │   ├── evidence/          # MS1 unified evidence, signal taxonomy, identity resolution, corroboration, adapters, legacy mirror
+│   │   ├── reverse/           # MS4 source grants, attributed relationships, graph ranking, internal CLI and worker
 │   │   ├── processing/        # article processing: config, embeddings, entities, duplicates, events, service
 │   │   ├── niches.py          # niche taxonomy rules (slugs, cycles, curated brand links)
 │   │   ├── embeddings/        # versions, inputs, jobs (backfill/coverage/activate/purge), CLI, query server/client
@@ -307,3 +312,8 @@ The optional `youtube` Compose profile runs `app.workers.youtube_worker`. The `Y
 `.env.example` control the API key, use approval, region, language, recency, search and read quota pools, runtime,
 refresh workload and optional metered Gemini. The shared evidence master switch and the adapter flag govern
 discovery. See [MS3 operations and API retention](phases/phase-ms3-youtube.md).
+
+
+### Reverse worker (MS4)
+
+The optional `reverse` Compose profile runs `python -m app.reverse worker`. It scans permitted mirrored news and refreshes or discovers approved public collaboration reports through the MS1 leased adapter runner, shared search provider and metered robots-aware safe-fetch gateway. PostgreSQL `reverse_attributions` extends existing relationship and signal evidence links; graph traversal and scoring use the selected profile and active pgvector niche space. Review and investigation are internal CLI commands, with source grants and evidence eligibility checked on read. The worker performs retention maintenance even when its discovery switches are off. See [MS4 operations, evaluation and limitations](phases/phase-ms4-reverse.md).

@@ -378,6 +378,43 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  reverse-worker:
+    profiles: ["reverse"]
+    build:
+      context: ./backend
+      target: dev
+    command: ["python", "-m", "app.reverse", "worker"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      RUN_MIGRATIONS: "false"
+      EVIDENCE_ADAPTERS_ENABLED: ${EVIDENCE_ADAPTERS_ENABLED:-false}
+      EVIDENCE_DISABLED_ADAPTERS: ${EVIDENCE_DISABLED_ADAPTERS:-}
+      SEARCH_PROVIDER: ${SEARCH_PROVIDER:-disabled}
+      SEARXNG_BASE_URL: ${SEARXNG_BASE_URL:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      GEMINI_THINKING_LEVEL: ${GEMINI_THINKING_LEVEL:-}
+      GEMINI_TIMEOUT_SECONDS: ${GEMINI_TIMEOUT_SECONDS:-60}
+      GEMINI_MIN_OUTPUT_TOKENS: ${GEMINI_MIN_OUTPUT_TOKENS:-256}
+      GEMINI_MIN_INTERVAL_SECONDS: ${GEMINI_MIN_INTERVAL_SECONDS:-6}
+      GEMINI_DAILY_REQUEST_LIMIT: ${GEMINI_DAILY_REQUEST_LIMIT:-150}
+      GEMINI_DAILY_TOKEN_LIMIT: ${GEMINI_DAILY_TOKEN_LIMIT:-500000}
+      GEMINI_PURPOSE_DAILY_REQUESTS: ${GEMINI_PURPOSE_DAILY_REQUESTS:-research_agent:80,signals:40,enrichment:30}
+      SEARCH_TIMEOUT_SECONDS: ${SEARCH_TIMEOUT_SECONDS:-15}
+      REVERSE_SOURCES: ${REVERSE_SOURCES:-}
+      REVERSE_SEARCHES: ${REVERSE_SEARCHES:-2}
+      REVERSE_FETCHES: ${REVERSE_FETCHES:-8}
+      REVERSE_GEMINI_CALLS: ${REVERSE_GEMINI_CALLS:-0}
+      REVERSE_SIMILARITY_WEIGHTS:
+      REVERSE_POOL: ${REVERSE_POOL:-100}
+      REVERSE_MIN_SIMILARITY: ${REVERSE_MIN_SIMILARITY:-0.58}
+      REVERSE_RUNTIME_SECONDS: ${REVERSE_RUNTIME_SECONDS:-120}
+      REVERSE_INTERVAL_SECONDS: ${REVERSE_INTERVAL_SECONDS:-21600}
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
   youtube-worker:
     profiles: ["youtube"]
     build:

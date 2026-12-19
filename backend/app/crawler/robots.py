@@ -24,10 +24,11 @@ class _Rules:
 
 
 class RobotsPolicy:
-    def __init__(self, fetcher: FeedFetcher, user_agent: str, *, strict: bool = False) -> None:
+    def __init__(self, fetcher: FeedFetcher, user_agent: str, *, strict: bool = False, before_request=None) -> None:
         self._fetcher = fetcher
         self._user_agent = user_agent
         self._strict = strict
+        self._before_request = before_request
         self._cache: dict[str, _Rules] = {}
 
     def allowed(self, url: str) -> bool:
@@ -45,7 +46,8 @@ class RobotsPolicy:
     def _load(self, origin: str, host: str) -> _Rules:
         robots_url = f"{origin}/robots.txt"
         try:
-            result = self._fetcher.fetch(robots_url, max_bytes=ROBOTS_MAX_BYTES, max_retries=0, accept="text/plain")
+            extra = {"before_request": self._before_request} if self._before_request else {}
+            result = self._fetcher.fetch(robots_url, max_bytes=ROBOTS_MAX_BYTES, max_retries=0, accept="text/plain", **extra)
         except FetchError as err:
             if (err.http_status in (404, 410) if self._strict else
                     err.http_status is not None and 400 <= err.http_status < 500):

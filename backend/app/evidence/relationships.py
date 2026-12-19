@@ -32,7 +32,8 @@ def normalize_handle(handle: str) -> str:
 
 
 def get_or_create_creator(s: Session, platform: str, handle: str, *, platform_account_id: str | None = None,
-                          profile_url: str | None = None, is_synthetic: bool = False) -> ObservedCreator:
+                          profile_url: str | None = None, is_synthetic: bool = False,
+                          created_by_adapter: str | None = None) -> ObservedCreator:
     if platform not in PLATFORMS:
         raise ValueError(f"unknown platform {platform!r}")
     h = normalize_handle(handle)
@@ -43,7 +44,7 @@ def get_or_create_creator(s: Session, platform: str, handle: str, *, platform_ac
         if creator.is_synthetic != is_synthetic:
             raise ValueError("a platform identity cannot be both synthetic and real")
         return creator
-    creator = ObservedCreator(id=uuid.uuid4(), is_synthetic=is_synthetic)
+    creator = ObservedCreator(id=uuid.uuid4(), is_synthetic=is_synthetic, created_by_adapter=created_by_adapter)
     s.add(creator)
     s.flush()
     s.add(CreatorPlatformIdentity(observed_creator_id=creator.id, is_synthetic=is_synthetic, platform=platform, handle=h,
