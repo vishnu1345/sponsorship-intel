@@ -109,7 +109,7 @@ def run(settings: ProcessingSettings, *, once: bool, stop: threading.Event, max_
                 return None
             holder.provider = embedder
             processor.after_batches = _after_batches(discovery, signals, content=_content_stage(
-                sessions, extractor, settings, stop))
+                sessions, extractor, settings, stop), evidence=_evidence_stage(sessions))
             return processor
 
         processor = build(_active_version(sessions))
@@ -179,15 +179,26 @@ def _content_stage(sessions, extractor, settings, stop):
     return _ContentStage(sessions, extractor, settings, stop)
 
 
-def _after_batches(discovery, signals, content=None):
+def _evidence_stage(sessions):
+    """MS1: mirror stored articles / classified signals into the unified evidence model (read-only on legacy tables;
+    disabled with EVIDENCE_MIRROR_ENABLED=false)."""
+    from app.evidence.config import get_evidence_settings
+    from app.evidence.legacy import EvidenceMirror
+
+    settings = get_evidence_settings()
+    return EvidenceMirror(sessions, settings) if settings.evidence_mirror_enabled else None
+
+
+def _after_batches(discovery, signals, content=None, evidence=None):
     """Content mentions first, then discovery (it registers brands and relinks mentions), then signals (they read
-    the links)."""
-    if discovery is None and signals is None and content is None:
+    the links), then the evidence mirror (it reads their output and never feeds back into them)."""
+    if discovery is None and signals is None and content is None and evidence is None:
         return None
 
     def run_stages() -> dict:
         reports = {}
-        for name, stage in (("content", content), ("brand_discovery", discovery), ("signals", signals)):
+        for name, stage in (("content", content), ("brand_discovery", discovery), ("signals", signals),
+                            ("evidence", evidence)):
             if stage is None:
                 continue
             try:

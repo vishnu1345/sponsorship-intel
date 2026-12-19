@@ -2115,3 +2115,324 @@ class BrandMerge(Base):
     evidence: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
     actor: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+# =============================================================================================
+# Multi-Source Sponsorship Intelligence, phase 1 (MS1): unified evidence, sponsorship signals, observed
+# relationships and the source-adapter state. Shared platform data (no user_id). These tables extend the
+# article pipeline (articles stay the source of truth for news; evidence_records.article_id mirrors them) and
+# NOTHING in matching/leads/notifications reads them: new signal types are not published to creators until an
+# eligibility policy is validated (creator_eligibility stays 'not_evaluated'). Rows flagged is_synthetic are test
+# fixtures: composite foreign keys keep them from ever linking to real rows, and they can never be eligible.
+# =============================================================================================
+
+from app.evidence.taxonomy import (  # noqa: E402  (vocabulary lives with the taxonomy; models only constrain it)
+    ADAPTER_RUN_STATUSES,
+    COMPENSATION_BASES,
+    COMPENSATION_TYPES,
+    CREATOR_ELIGIBILITY,
+    EVIDENCE_QUALITIES,
+    EVIDENCE_ROLES,
+    EVIDENCE_SOURCE_TYPES,
+    EVIDENCE_VERIFICATION,
+    FRESHNESS_BASES,
+    IDENTITY_STATUSES,
+    PLATFORMS,
+    RELATIONSHIP_TYPES,
+    SIGNAL_CLASSES,
+    SIGNAL_LIFECYCLES,
+    SIGNAL_TYPES,
+    SIGNAL_VERIFICATION,
+)
+
+
+class EvidenceRecord(Base):
+    """One observation of a public item from any source (news article, brand page, video description, ad listing,
+    creator report...). Identity = (source_type, identity_key) where identity_key is the external id or the
+    normalized URL: re-observing the same item touches it (observation_count) instead of duplicating it.
+    published_at is the source's own date and may be unknown (NULL); observed_at is when WE saw it. The two are
+    never conflated. origin_evidence_id points at the earliest evidence this one copies (syndication/repost), which
+    is how copies are kept from counting as independent corroboration."""
+
+    __tablename__ = "evidence_records"
+    __table_args__ = (
+        UniqueConstraint("source_type", "identity_key", name="uq_evidence_records_identity"),
+        UniqueConstraint("article_id", name="uq_evidence_records_article"),
+        UniqueConstraint("id", "is_synthetic", name="uq_evidence_records_id_synthetic"),
+        CheckConstraint(_in_list("source_type", EVIDENCE_SOURCE_TYPES), name="ck_evidence_records_source_type"),
+        CheckConstraint(_in_list("verification_status", EVIDENCE_VERIFICATION), name="ck_evidence_records_verification"),
+        CheckConstraint("content_fingerprint ~ '^[0-9a-f]{64}$'", name="ck_evidence_records_fingerprint"),
+        CheckConstraint("char_length(observed_text) <= 20000", name="ck_evidence_records_text_length"),
+        CheckConstraint("title IS NULL OR char_length(title) <= 500", name="ck_evidence_records_title_length"),
+        CheckConstraint("canonical_url IS NULL OR char_length(canonical_url) <= 2048", name="ck_evidence_records_url_length"),
+        CheckConstraint("observation_count >= 1 AND revision >= 1", name="ck_evidence_records_counters"),
+        CheckConstraint("last_observed_at >= observed_at", name="ck_evidence_records_observed_order"),
+        CheckConstraint("origin_evidence_id IS NULL OR origin_evidence_id <> id", name="ck_evidence_records_origin_self"),
+        Index("ix_evidence_records_fingerprint", "content_fingerprint"),
+        Index("ix_evidence_records_publisher", "publisher_key"),
+        Index("ix_evidence_records_origin", "origin_evidence_id"),
+        Index("ix_evidence_records_observed_at", "observed_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    source_type: Mapped[str] = mapped_column(Text, nullable=False)
+    source_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("sources.id", ondelete="SET NULL", name="fk_evidence_records_source"))
+    adapter_key: Mapped[str] = mapped_column(Text, nullable=False)
+    external_id: Mapped[str | None] = mapped_column(Text)
+    identity_key: Mapped[str] = mapped_column(Text, nullable=False)
+    canonical_url: Mapped[str | None] = mapped_column(Text)
+    publisher_key: Mapped[str] = mapped_column(Text, nullable=False)  # who published it (domain or source key)
+    title: Mapped[str | None] = mapped_column(Text)
+    observed_text: Mapped[str] = mapped_column(Text, nullable=False)  # bounded, personal data scrubbed
+    language: Mapped[str | None] = mapped_column(Text)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # NULL = unknown
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    observation_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    content_fingerprint: Mapped[str] = mapped_column(Text, nullable=False)
+    near_fingerprint: Mapped[int | None] = mapped_column(BigInteger)  # signed 64-bit simhash (heuristic)
+    origin_evidence_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("evidence_records.id", ondelete="SET NULL", name="fk_evidence_records_origin"))
+    provenance: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    verification_status: Mapped[str] = mapped_column(Text, nullable=False, server_default="unverified")
+    meta: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    article_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("articles.id", ondelete="CASCADE", name="fk_evidence_records_article"))
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class SponsorshipSignal(Base):
+    """An observed commercial/creator-marketing fact about a brand identity, supported by evidence (signal_evidence).
+    The brand may be unresolved or ambiguous: those stay investigation candidates (brand_id NULL) and never attach to
+    a registry brand automatically. Never a confirmed paid sponsorship unless the evidence says so explicitly."""
+
+    __tablename__ = "sponsorship_signals"
+    __table_args__ = (
+        UniqueConstraint("dedup_key", name="uq_sponsorship_signals_dedup"),
+        UniqueConstraint("id", "is_synthetic", name="uq_sponsorship_signals_id_synthetic"),
+        CheckConstraint(_in_list("signal_type", SIGNAL_TYPES), name="ck_sponsorship_signals_type"),
+        CheckConstraint(_in_list("signal_class", SIGNAL_CLASSES), name="ck_sponsorship_signals_class"),
+        CheckConstraint(_in_list("identity_status", IDENTITY_STATUSES), name="ck_sponsorship_signals_identity"),
+        CheckConstraint("(identity_status = 'resolved') = (brand_id IS NOT NULL)", name="ck_sponsorship_signals_brand_resolved"),
+        CheckConstraint(_in_list("compensation_type", COMPENSATION_TYPES), name="ck_sponsorship_signals_compensation"),
+        CheckConstraint("compensation_basis IS NULL OR " + _in_list("compensation_basis", COMPENSATION_BASES),
+                        name="ck_sponsorship_signals_comp_basis"),
+        CheckConstraint("compensation_type <> 'paid' OR compensation_basis IS NOT NULL", name="ck_sponsorship_signals_paid_basis"),
+        CheckConstraint(_in_list("verification_status", SIGNAL_VERIFICATION), name="ck_sponsorship_signals_verification"),
+        CheckConstraint("verification_status <> 'confirmed' OR (identity_status = 'resolved' "
+                        "AND signal_class = 'sponsorship_signal')", name="ck_sponsorship_signals_confirmed"),
+        CheckConstraint(_in_list("evidence_quality", EVIDENCE_QUALITIES), name="ck_sponsorship_signals_quality"),
+        CheckConstraint(_in_list("lifecycle", SIGNAL_LIFECYCLES), name="ck_sponsorship_signals_lifecycle"),
+        CheckConstraint(_in_list("freshness_basis", FRESHNESS_BASES), name="ck_sponsorship_signals_freshness_basis"),
+        CheckConstraint("platform IS NULL OR " + _in_list("platform", PLATFORMS), name="ck_sponsorship_signals_platform"),
+        CheckConstraint(_in_list("creator_eligibility", CREATOR_ELIGIBILITY), name="ck_sponsorship_signals_eligibility"),
+        CheckConstraint("creator_eligibility <> 'eligible' OR (eligibility_policy_version IS NOT NULL AND NOT is_synthetic "
+                        "AND signal_class = 'sponsorship_signal' AND identity_status = 'resolved')",
+                        name="ck_sponsorship_signals_eligible_guard"),
+        CheckConstraint("last_observed_at >= first_observed_at", name="ck_sponsorship_signals_seen_order"),
+        CheckConstraint("summary IS NULL OR char_length(summary) <= 1000", name="ck_sponsorship_signals_summary"),
+        Index("ix_sponsorship_signals_brand", "brand_id"),
+        Index("ix_sponsorship_signals_subject", "subject_key"),
+        Index("ix_sponsorship_signals_type_class", "signal_class", "signal_type"),
+        Index("ix_sponsorship_signals_freshness", "freshness_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    signal_type: Mapped[str] = mapped_column(Text, nullable=False)
+    signal_class: Mapped[str] = mapped_column(Text, nullable=False)
+    brand_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("brands.id", ondelete="RESTRICT", name="fk_sponsorship_signals_brand"))
+    identity_status: Mapped[str] = mapped_column(Text, nullable=False)
+    identity_basis: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    candidate_brand_ids: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")  # ambiguous only
+    subject_name: Mapped[str] = mapped_column(Text, nullable=False)  # the name as observed
+    subject_domain: Mapped[str | None] = mapped_column(Text)
+    subject_key: Mapped[str] = mapped_column(Text, nullable=False)
+    topic_key: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    dedup_key: Mapped[str] = mapped_column(Text, nullable=False)
+    platform: Mapped[str | None] = mapped_column(Text)
+    compensation_type: Mapped[str] = mapped_column(Text, nullable=False, server_default="unknown")
+    compensation_basis: Mapped[str | None] = mapped_column(Text)
+    verification_status: Mapped[str] = mapped_column(Text, nullable=False, server_default="unverified")
+    evidence_quality: Mapped[str] = mapped_column(Text, nullable=False, server_default="weak")
+    lifecycle: Mapped[str] = mapped_column(Text, nullable=False, server_default="observed")
+    first_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    effective_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    freshness_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    freshness_basis: Mapped[str] = mapped_column(Text, nullable=False, server_default="observed_only")
+    requirements: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    summary: Mapped[str | None] = mapped_column(Text)
+    reasons: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    policy_version: Mapped[str] = mapped_column(Text, nullable=False)
+    creator_eligibility: Mapped[str] = mapped_column(Text, nullable=False, server_default="not_evaluated")
+    eligibility_policy_version: Mapped[str | None] = mapped_column(Text)
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(),
+                                                 onupdate=func.now())
+
+
+class SignalEvidence(Base):
+    """Evidence supporting (or contradicting) a signal. Composite foreign keys carry is_synthetic from both sides,
+    so a synthetic fixture can only ever link to synthetic rows and real signals only to real evidence."""
+
+    __tablename__ = "signal_evidence"
+    __table_args__ = (
+        PrimaryKeyConstraint("signal_id", "evidence_id", name="pk_signal_evidence"),
+        ForeignKeyConstraint(["signal_id", "is_synthetic"],
+                             ["sponsorship_signals.id", "sponsorship_signals.is_synthetic"], ondelete="CASCADE",
+                             name="fk_signal_evidence_signal"),
+        ForeignKeyConstraint(["evidence_id", "is_synthetic"],
+                             ["evidence_records.id", "evidence_records.is_synthetic"], ondelete="CASCADE",
+                             name="fk_signal_evidence_evidence"),
+        CheckConstraint(_in_list("role", EVIDENCE_ROLES), name="ck_signal_evidence_role"),
+        CheckConstraint("quote IS NULL OR char_length(quote) <= 600", name="ck_signal_evidence_quote_length"),
+        Index("ix_signal_evidence_evidence", "evidence_id"),
+    )
+
+    signal_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    evidence_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    role: Mapped[str] = mapped_column(Text, nullable=False, server_default="supporting")
+    quote: Mapped[str | None] = mapped_column(Text)  # verbatim excerpt of the evidence's observed_text
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class ObservedCreator(Base):
+    """An external creator seen in PUBLIC evidence. A research subject, deliberately separate from registered users
+    (`users`, `creator_profiles`) and from private CRM data: no FK to either, no names, emails or contact data.
+    Identified only through public platform handles (creator_platform_identities)."""
+
+    __tablename__ = "observed_creators"
+    __table_args__ = (UniqueConstraint("id", "is_synthetic", name="uq_observed_creators_id_synthetic"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class CreatorPlatformIdentity(Base):
+    __tablename__ = "creator_platform_identities"
+    __table_args__ = (
+        UniqueConstraint("platform", "handle", name="uq_creator_platform_identities_handle"),
+        UniqueConstraint("platform", "platform_account_id", name="uq_creator_platform_identities_account"),
+        ForeignKeyConstraint(["observed_creator_id", "is_synthetic"],
+                             ["observed_creators.id", "observed_creators.is_synthetic"], ondelete="CASCADE",
+                             name="fk_creator_platform_identities_creator"),
+        CheckConstraint(_in_list("platform", PLATFORMS), name="ck_creator_platform_identities_platform"),
+        CheckConstraint("handle ~ '^[a-z0-9._-]{1,60}$'", name="ck_creator_platform_identities_handle"),
+        Index("ix_creator_platform_identities_creator", "observed_creator_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    observed_creator_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    platform: Mapped[str] = mapped_column(Text, nullable=False)
+    handle: Mapped[str] = mapped_column(Text, nullable=False)  # lowercase public handle, no '@'
+    platform_account_id: Mapped[str | None] = mapped_column(Text)
+    profile_url: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class BrandCreatorRelationship(Base):
+    """An observed external collaboration between a RESOLVED brand and an observed creator (collaboration history is
+    its evidence timeline). Unresolved brands cannot form relationships: they stay signals under investigation."""
+
+    __tablename__ = "brand_creator_relationships"
+    __table_args__ = (
+        UniqueConstraint("brand_id", "observed_creator_id", "relationship_type", name="uq_brand_creator_relationships"),
+        UniqueConstraint("id", "is_synthetic", name="uq_brand_creator_relationships_id_synthetic"),
+        ForeignKeyConstraint(["observed_creator_id", "is_synthetic"],
+                             ["observed_creators.id", "observed_creators.is_synthetic"], ondelete="CASCADE",
+                             name="fk_brand_creator_relationships_creator"),
+        CheckConstraint(_in_list("relationship_type", RELATIONSHIP_TYPES), name="ck_brand_creator_relationships_type"),
+        CheckConstraint(_in_list("compensation_type", COMPENSATION_TYPES), name="ck_brand_creator_relationships_comp"),
+        CheckConstraint("compensation_basis IS NULL OR " + _in_list("compensation_basis", COMPENSATION_BASES),
+                        name="ck_brand_creator_relationships_comp_basis"),
+        CheckConstraint("compensation_type <> 'paid' OR compensation_basis IS NOT NULL",
+                        name="ck_brand_creator_relationships_paid_basis"),
+        CheckConstraint(_in_list("verification_status", SIGNAL_VERIFICATION), name="ck_brand_creator_relationships_verif"),
+        CheckConstraint("observation_count >= 1 AND last_observed_at >= first_observed_at",
+                        name="ck_brand_creator_relationships_counters"),
+        Index("ix_brand_creator_relationships_creator", "observed_creator_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    brand_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("brands.id", ondelete="RESTRICT", name="fk_brand_creator_relationships_brand"),
+        nullable=False)
+    observed_creator_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    relationship_type: Mapped[str] = mapped_column(Text, nullable=False)
+    compensation_type: Mapped[str] = mapped_column(Text, nullable=False, server_default="unknown")
+    compensation_basis: Mapped[str | None] = mapped_column(Text)
+    verification_status: Mapped[str] = mapped_column(Text, nullable=False, server_default="unverified")
+    first_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    observation_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class RelationshipEvidence(Base):
+    __tablename__ = "relationship_evidence"
+    __table_args__ = (
+        PrimaryKeyConstraint("relationship_id", "evidence_id", name="pk_relationship_evidence"),
+        ForeignKeyConstraint(["relationship_id", "is_synthetic"],
+                             ["brand_creator_relationships.id", "brand_creator_relationships.is_synthetic"],
+                             ondelete="CASCADE", name="fk_relationship_evidence_relationship"),
+        ForeignKeyConstraint(["evidence_id", "is_synthetic"],
+                             ["evidence_records.id", "evidence_records.is_synthetic"], ondelete="CASCADE",
+                             name="fk_relationship_evidence_evidence"),
+        Index("ix_relationship_evidence_evidence", "evidence_id"),
+    )
+
+    relationship_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    evidence_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class AdapterState(Base):
+    """Operational state of one source adapter: enabled flag (new adapters start disabled), checkpoint, quota window,
+    failure back-off and a lease so only one runner executes an adapter at a time."""
+
+    __tablename__ = "adapter_state"
+    __table_args__ = (
+        CheckConstraint("quota_used >= 0 AND consecutive_failures >= 0", name="ck_adapter_state_counters"),
+    )
+
+    adapter_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    disabled_reason: Mapped[str | None] = mapped_column(Text)
+    checkpoint: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    quota_window_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    quota_used: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_status: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(),
+                                                 onupdate=func.now())
+
+
+class AdapterRun(Base):
+    __tablename__ = "adapter_runs"
+    __table_args__ = (
+        CheckConstraint(_in_list("status", ADAPTER_RUN_STATUSES), name="ck_adapter_runs_status"),
+        Index("ix_adapter_runs_adapter_started", "adapter_key", "started_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    adapter_key: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="running")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    metrics: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    checkpoint_after: Mapped[dict | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)  # sanitized

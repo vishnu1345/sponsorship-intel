@@ -170,6 +170,9 @@ Copy `.env.example` → `.env` (git-ignored). Compose refuses to start if the DB
 | `SIGNALS_MODERATE_MIN_STORIES` / `SIGNALS_MAX_EVIDENCE_AGE_DAYS` | article-processor | `2` / `45` | Eligibility policy (versioned `sp1-…`); changing them re-evaluates non-manual events. |
 | `SIGNALS_CLASSIFY_BATCH` / `SIGNALS_EVALUATE_BATCH` | article-processor | `300` / `200` | Bounded pairs / events per cycle. |
 | `SIGNALS_MAX_ATTEMPTS` / `SIGNALS_RETRY_BACKOFF_SECONDS` / `SIGNALS_REEVALUATE_HOURS` | article-processor | `5` / `300` / `12` | Per-pair retries; periodic re-check of accepted events (expiry, staleness). |
+| `EVIDENCE_MIRROR_ENABLED` / `EVIDENCE_MIRROR_BATCH` | article-processor | `true` / `300` | MS1: mirror stored articles and classified signals into unified evidence after each cycle (read-only on legacy tables, idempotent). |
+| `EVIDENCE_ADAPTERS_ENABLED` / `EVIDENCE_DISABLED_ADAPTERS` | adapter runner (CLI, future worker) | `false` / empty | MS1 master switch for source adapters and a comma-separated kill list; adapters also start disabled in `adapter_state`. |
+| `EVIDENCE_NEAR_DUPLICATE_DISTANCE` / `EVIDENCE_FRESH_DAYS` / `EVIDENCE_RECENT_DAYS` / `ADAPTER_LEASE_SECONDS` | evidence layer | `6` / `14` / `60` / `900` | Max simhash Hamming distance for a copy (heuristic), freshness bands, adapter lease. |
 | `SIGNALS_LLM_PROVIDER` / `SIGNALS_LLM_MAX_CALLS` / `SIGNALS_LLM_TIMEOUT_SECONDS` / `SIGNALS_LLM_MAX_ATTEMPTS` / `SIGNALS_LLM_NUM_CTX` | article-processor | `off` (Compose: `ollama`) / `3` / `90` / `2` / `2048` | Local LLM only for uncertain pairs; validated, verbatim-quote, cached. |
 | `SIGNALS_TRIGGER_RESCORE` | article-processor | `true` | Queue one `rescore` job when the accepted event set changes. |
 | `SIGNALS_LLM_PROVIDER` / `BRAND_ENRICHMENT_LLM_PROVIDER` / `RESEARCH_AGENT_PROVIDER` = `gemini` | article-processor / research-worker | — | Phase 15E hosted free tier, public data only (phase-15e). Pitches cannot use it. |
@@ -209,6 +212,7 @@ sponsorship-intel/
 │   │   ├── admin.py           # TEMPORARY X-Admin-API-Key guard, registry viewer dependency
 │   │   ├── seed.py / seed_data.py # idempotent registry seed (python -m app.seed)
 │   │   ├── crawler/           # RSS pipeline: config, netsafe, fetch, robots, parse, normalize, store, service
+│   │   ├── evidence/          # MS1 unified evidence, signal taxonomy, identity resolution, corroboration, adapters, legacy mirror
 │   │   ├── processing/        # article processing: config, embeddings, entities, duplicates, events, service
 │   │   ├── niches.py          # niche taxonomy rules (slugs, cycles, curated brand links)
 │   │   ├── embeddings/        # versions, inputs, jobs (backfill/coverage/activate/purge), CLI, query server/client

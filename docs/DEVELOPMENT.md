@@ -87,6 +87,11 @@ docker compose exec article-processor python -m app.brand_discovery run [--recon
 docker compose exec backend pytest -q tests/test_brand_discovery.py
 docker compose exec article-processor python -m tests.brand_discovery_live_check   # isolated <db>_bd_live_test, real models
 # Signals / events / eligibility (see phase-15b): runs automatically after brand discovery
+# Unified evidence (MS1, see phases/phase-ms1-unified-evidence.md): mirrored automatically after each cycle
+docker compose exec backend python -m app.evidence status
+docker compose exec backend python -m app.evidence mirror --batches 5
+docker compose exec backend python -m app.evidence open-identities
+docker compose exec backend pytest -v tests/test_evidence.py tests/test_evidence_legacy.py
 docker compose exec article-processor python -m app.signals status
 docker compose exec article-processor python -m app.signals signals --type product_launch --limit 20
 docker compose exec article-processor python -m app.signals events --status candidate

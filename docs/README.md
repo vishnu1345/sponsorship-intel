@@ -26,6 +26,8 @@
 | phases/phase-15d-pipeline-reliability.md | Event-driven matching requests, fair research scheduling, cold-start niches, provider gates and configs, persisted rationale, semantic evaluation, synthetic accounts |
 | phases/phase-15e-hosted-llm.md | Gemini free-tier provider, per-purpose models, quotas/usage, privacy guard, cloud-intelligence config |
 | phases/phase-14-frontend-admin.md | App shell, creator dashboard, read state, admin role/audit, admin console, async admin jobs |
+| MULTI_SOURCE_INTELLIGENCE.md | Multi-source milestone: architecture audit, migration approach, roadmap of the next phases |
+| phases/phase-ms1-unified-evidence.md | Unified evidence, signal taxonomy, identity resolution, corroboration, relationships, adapter framework, news mirror |
 | FEEDBACK_LEARNING.md | How feedback could support offline evaluation / tuning later (design notes only) |
 | phases/phase-12-pitch-drafts.md | On-demand pitch drafts: local LLM + template fallback, editing, revisions |
 
