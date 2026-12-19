@@ -195,7 +195,15 @@ class ResearchService:
             g.success()
         payload["agent"] = {k: v for k, v in stats.items() if k != "article_ids"}
         if stats.get("useful_findings"):  # Phase 15E: only a useful (routed) finding makes the task succeed
-            outcome = "succeeded"
+            if task.kind == "event_investigation":
+                # corroboration succeeds only once event grouping puts the new story into this event
+                # (routing.confirm_corroborations, every cycle); until then the task records it as pending
+                payload["agent"]["corroboration"] = "pending"
+                payload["summary"] = "; ".join(filter(None, [
+                    payload.get("summary"), "independent coverage routed; corroboration is confirmed when event "
+                    "grouping adds it to this event as a separate story"]))
+            else:
+                outcome = "succeeded"
         if stats.get("agent_run_id"):
             with self.sessions() as s, s.begin():
                 s.execute(text("UPDATE research_tasks SET agent_run_id = CAST(:r AS uuid) WHERE id = :id"),
@@ -245,7 +253,11 @@ class ResearchService:
             outcome = self.run_task(task)
             report.ran += 1
             report.outcomes[outcome] = report.outcomes.get(outcome, 0) + 1
-        if report.ran or report.recovered or report.planned:
+        from app.agents.routing import confirm_corroborations
+
+        settled = confirm_corroborations(self.sessions, self.now())
+        report.outcomes |= {f"corroboration_{k}": v for k, v in settled.items() if v}
+        if report.ran or report.recovered or report.planned or any(settled.values()):
             logger.info(kv("research.cycle", ran=report.ran, recovered=report.recovered,
                            planned=sum(report.planned.values()), **report.outcomes))
         return report

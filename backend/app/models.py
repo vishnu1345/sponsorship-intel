@@ -733,7 +733,8 @@ AGENT_TYPES = ("outbound_discovery", "research_task")
 AGENT_RUN_STATUSES = ("pending", "running", "completed", "no_finding", "budget_exhausted", "failed")
 AGENT_STEP_TYPES = ("tool_call", "invalid_output", "finish")
 AGENT_STEP_STATUSES = ("ok", "error", "rejected", "budget_exceeded", "duplicate_call")
-CANDIDATE_STATUSES = ("pending_review", "accepted", "rejected", "duplicate", "routed")  # 15E: routed = sent to the automatic pipeline
+CANDIDATE_STATUSES = ("pending_review", "accepted", "rejected", "duplicate", "routed",
+                      "corroborated", "not_corroborated")  # 15E: routed = to the pipeline; corroboration settled by grouping
 CANDIDATE_FINDING_KINDS = ("new_event", "existing_event_evidence")
 CANDIDATE_BRAND_RESOLUTIONS = ("existing", "proposed", "ambiguous")
 EVIDENCE_TYPES = ("stored_article", "webpage", "search_result")

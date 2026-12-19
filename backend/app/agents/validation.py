@@ -284,6 +284,8 @@ def submit_candidate(ctx: ToolContext, cand: CandidateSubmission) -> ToolOutcome
                                 "evidence_added": added}, summary, evidence_refs=refs,
                                terminal_status="completed", decision_summary=summary)
         notes = list(checked.notes)
+        spec = ctx.task_spec
+        target_event = spec.event_id if spec is not None and spec.kind == "corroboration" else None
         if kind == "related":
             notes.append(f"possibly the same finding as candidate {existing_id} ({detail}): reviewer should compare")
         candidate = DiscoveryCandidate(
@@ -294,8 +296,8 @@ def submit_candidate(ctx: ToolContext, cand: CandidateSubmission) -> ToolOutcome
             opportunity_hypothesis=cand.opportunity_hypothesis,
             relevant_creator_categories=cand.relevant_creator_categories, sponsorship_confirmed=False,
             status="routed" if ctx.task_spec is not None else "pending_review",
-            finding_kind="existing_event_evidence" if checked.event_id else "new_event",
-            event_id=checked.event_id,
+            finding_kind="existing_event_evidence" if checked.event_id or target_event else "new_event",
+            event_id=target_event or checked.event_id,  # corroboration: the event under investigation
             event_date=datetime.combine(checked.event_date, time.min, UTC) if checked.event_date else None,
             dedup_key=key, validation_notes="; ".join(notes) or None,
         )

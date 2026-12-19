@@ -198,3 +198,75 @@ def route_pending(session_factory, run_id: uuid.UUID) -> int:
         for cid in ids:
             added += route(s, checked_from_candidate(s, cid))["mentions_added"]
     return added
+
+
+CORROBORATION_WAIT = timedelta(hours=48)  # long enough for processing, embeddings and event grouping to catch up
+
+
+def confirm_corroborations(session_factory, now, *, limit: int = 50) -> dict[str, int]:
+    """Settle routed corroboration findings with the existing event grouping and deduplication (no LLM, no fetch).
+
+    corroborated:     a cited article joined the investigated event and is a different story (Phase 6 duplicate
+                      links / content hash, as eligibility counts stories) from a different publisher than every
+                      other member, so the eligibility policy sees genuinely independent evidence.
+    not_corroborated: the cited coverage was grouped into another event, is a copy of the event's existing story,
+                      was never stored, or was not grouped within CORROBORATION_WAIT.
+    The research task becomes 'succeeded' only when corroborated."""
+    from app.matching.facts import _story_keys
+
+    out = {"corroborated": 0, "not_corroborated": 0}
+    with session_factory() as s:
+        rows = s.execute(text("""
+            SELECT c.id, c.event_id, c.brand_id, c.created_at, rt.id AS task_id
+            FROM discovery_candidates c JOIN research_tasks rt ON rt.agent_run_id = c.agent_run_id
+            WHERE c.status = 'routed' AND rt.kind = 'event_investigation' AND c.event_id IS NOT NULL
+              AND rt.status NOT IN ('queued', 'running')
+            ORDER BY c.created_at LIMIT :n"""), {"n": limit}).all()
+    for row in rows:
+        with session_factory() as s, s.begin():
+            cited = s.execute(text("""
+                SELECT DISTINCT a.id, a.source_id FROM discovery_evidence e JOIN articles a ON a.normalized_url = e.normalized_url
+                WHERE e.candidate_id = :c"""), {"c": row.id}).all()
+            members = s.execute(text("SELECT ea.article_id, a.source_id FROM event_articles ea "
+                                     "JOIN articles a ON a.id = ea.article_id WHERE ea.event_id = :e"),
+                                {"e": row.event_id}).all()
+            member_ids = {m.article_id for m in members}
+            keys = _story_keys(s, list(member_ids | {c.id for c in cited}))
+            verdict, why = None, None
+            for c in cited:
+                if c.id not in member_ids:
+                    continue
+                others = [m for m in members if m.article_id != c.id]
+                if not others:
+                    continue
+                if all(keys[m.article_id] != keys[c.id] for m in others) and \
+                        all(m.source_id is None or m.source_id != c.source_id for m in others):
+                    verdict, why = "corroborated", "joined the event as an independent story"
+                    break
+                why = "joined the event, but as a copy of an existing story or from the same publisher"
+            if verdict is None:
+                elsewhere = s.scalar(text("""
+                    SELECT 1 FROM event_articles ea WHERE ea.article_id = ANY(CAST(:ids AS uuid[]))
+                      AND ea.brand_id = :b AND ea.event_id <> :e LIMIT 1"""),
+                    {"ids": [str(c.id) for c in cited], "b": row.brand_id, "e": row.event_id})
+                if elsewhere:
+                    verdict, why = "not_corroborated", "event grouping placed the coverage in a different event"
+                elif not cited:
+                    verdict, why = "not_corroborated", "the cited page was not stored (undated or outside the window)"
+                elif why or now - row.created_at > CORROBORATION_WAIT:
+                    verdict = "not_corroborated"
+                    why = why or "not grouped into the event within 48 hours"
+            if verdict is None:
+                continue  # still waiting for processing / grouping
+            s.execute(text("""UPDATE discovery_candidates SET status = :st, updated_at = now(),
+                              validation_notes = left(concat_ws('; ', validation_notes, CAST(:n AS text)), 2000)
+                              WHERE id = :c AND status = 'routed'"""),
+                      {"st": verdict, "n": f"{verdict}: {why}", "c": row.id})
+            s.execute(text("""UPDATE research_tasks SET
+                                  status = CASE WHEN :ok THEN 'succeeded' ELSE status END,
+                                  result = jsonb_set(COALESCE(result, '{}'::jsonb), '{agent,corroboration}',
+                                                     to_jsonb(CAST(:v AS text)), true)
+                              WHERE id = :t AND jsonb_typeof(result->'agent') = 'object'"""),
+                      {"ok": verdict == "corroborated", "v": verdict, "t": row.task_id})
+            out[verdict] += 1
+    return out

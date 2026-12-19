@@ -231,3 +231,75 @@ def test_routed_second_publisher_corroborates_event_to_acceptance_and_leads():
     assert first in [r[0] for r in q("SELECT article_id FROM event_articles")]
     matcher().run(now=BASE_TIME + timedelta(days=3))
     assert len(leads_of(beauty)) == 1
+
+
+def _finished_task(run_id, event_id):
+    with get_sessionmaker()() as s, s.begin():
+        return s.execute(text("""INSERT INTO research_tasks (id, kind, status, dedup_key, event_id, agent_run_id,
+                                 finished_at, result) VALUES (gen_random_uuid(), 'event_investigation', 'no_finding',
+                                 :k, :e, :r, now(), '{"agent": {"corroboration": "pending"}}') RETURNING id"""),
+                         {"k": f"t:{uuid.uuid4()}", "e": event_id, "r": run_id}).scalar()
+
+
+def _join(event_id, article_id, brand_id):
+    with get_sessionmaker()() as s, s.begin():
+        s.execute(text("INSERT INTO event_articles (event_id, article_id, brand_id, is_representative) "
+                       "VALUES (:e, :a, :b, false)"), {"e": event_id, "a": article_id, "b": brand_id})
+
+
+def _routed(w, article_id):
+    ctx = ctx_for(TaskSpec("corroboration", event_id=w["event"], brand_id=w["brand"]), article_id,
+                  brand_ids=[w["brand"]])
+    out = submit(ctx, w["brand"], ref="A1", excerpt=q("SELECT title FROM articles WHERE id = :a", a=article_id)[0][0])
+    assert out.result["status"] == "routed"
+    assert q("SELECT event_id FROM discovery_candidates WHERE id = :c", c=out.result["candidate_id"]) == [(w["event"],)]
+    return out.result["candidate_id"], _finished_task(ctx.run_id, w["event"])
+
+
+def test_corroboration_is_confirmed_only_when_grouping_adds_an_independent_story_to_the_event():
+    from app.agents.routing import confirm_corroborations
+
+    w = world()
+    cand, task = _routed(w, w["other"])
+    assert confirm_corroborations(get_sessionmaker(), NOW) == {"corroborated": 0, "not_corroborated": 0}  # waiting
+    _join(w["event"], w["other"], w["brand"])
+    assert confirm_corroborations(get_sessionmaker(), NOW)["corroborated"] == 1
+    assert q("SELECT status FROM discovery_candidates WHERE id = :c", c=cand) == [("corroborated",)]
+    assert q("SELECT status, result->'agent'->>'corroboration' FROM research_tasks WHERE id = :t", t=task) == [
+        ("succeeded", "corroborated")]
+
+
+def test_coverage_grouped_elsewhere_or_copied_or_never_grouped_is_not_corroboration():
+    from app.agents.routing import confirm_corroborations
+
+    w = world()  # 1) grouping put the cited article into a different event of the brand
+    cand, task = _routed(w, w["other"])
+    elsewhere = add_event(w["brand"], "Zentrova ad film", signal="marketing_campaign", articles=[w["other"]],
+                          status="candidate")
+    assert elsewhere
+    assert confirm_corroborations(get_sessionmaker(), NOW)["not_corroborated"] == 1
+    assert q("SELECT status, validation_notes LIKE '%different event%' FROM discovery_candidates WHERE id = :c",
+             c=cand) == [("not_corroborated", True)]
+    assert q("SELECT status FROM research_tasks WHERE id = :t", t=task) == [("no_finding",)]
+
+
+def test_a_copy_of_the_events_story_does_not_corroborate_and_waiting_is_bounded():
+    from app.agents.routing import CORROBORATION_WAIT, confirm_corroborations
+
+    w = world()
+    copy = article(TITLE, "Zentrova announced the signing on Monday.", NOW - timedelta(hours=2),
+                   src=source("SYNTHETIC syndicator"), url="https://pubfive.example.net/zentrova-ambassador")
+    with get_sessionmaker()() as s, s.begin():  # same content hash as the event's article: a syndicated copy
+        s.execute(text("UPDATE articles SET content_hash = (SELECT content_hash FROM articles WHERE id = :o) "
+                       "WHERE id = :c"), {"o": w["a1"], "c": copy})
+    cand, _ = _routed(w, copy)
+    _join(w["event"], copy, w["brand"])
+    assert confirm_corroborations(get_sessionmaker(), NOW)["not_corroborated"] == 1
+    assert "copy of an existing story" in q("SELECT validation_notes FROM discovery_candidates WHERE id = :c",
+                                            c=cand)[0][0]
+    w2_cand, _ = _routed(w, w["other"])  # never grouped: settled after the wait, not before
+    assert confirm_corroborations(get_sessionmaker(), NOW)["not_corroborated"] == 0
+    from datetime import UTC, datetime
+
+    later = datetime.now(UTC) + CORROBORATION_WAIT + timedelta(hours=1)
+    assert confirm_corroborations(get_sessionmaker(), later)["not_corroborated"] == 1
